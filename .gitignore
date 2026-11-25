@@ -1,0 +1,4 @@
+.DS_Store
+.opencode-orch/
+*.log
+*.tmp
