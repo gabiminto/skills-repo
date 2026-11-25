@@ -1,0 +1,270 @@
+{
+  "ui": {
+    "refresh_interval_seconds": 30,
+    "warn_threshold": 0.2,
+    "crit_threshold": 0.05
+  },
+  "theme": "Everforest",
+  "data": {
+    "time_window": "7d",
+    "retention_days": 90
+  },
+  "telemetry": {
+    "provider_links": {
+      "anthropic": "claude_code",
+      "azure": "azure_openai",
+      "github-copilot": "copilot",
+      "google": "gemini_api"
+    }
+  },
+  "dashboard": {
+    "providers": [
+      {
+        "account_id": "codex-cli",
+        "enabled": true
+      },
+      {
+        "account_id": "antigravity",
+        "enabled": true
+      },
+      {
+        "account_id": "claude-code",
+        "enabled": false
+      },
+      {
+        "account_id": "ollama-local",
+        "enabled": false
+      },
+      {
+        "account_id": "copilot",
+        "enabled": false
+      },
+      {
+        "account_id": "gemini-cli",
+        "enabled": false
+      },
+      {
+        "account_id": "openclaw",
+        "enabled": false
+      },
+      {
+        "account_id": "pi",
+        "enabled": false
+      },
+      {
+        "account_id": "command_code",
+        "enabled": true
+      }
+    ],
+    "view": "tabs",
+    "widget_sections": [
+      {
+        "id": "top_usage_progress",
+        "enabled": true
+      },
+      {
+        "id": "model_burn",
+        "enabled": true
+      },
+      {
+        "id": "client_burn",
+        "enabled": false
+      },
+      {
+        "id": "project_breakdown",
+        "enabled": false
+      },
+      {
+        "id": "tool_usage",
+        "enabled": false
+      },
+      {
+        "id": "mcp_usage",
+        "enabled": false
+      },
+      {
+        "id": "language_burn",
+        "enabled": false
+      },
+      {
+        "id": "code_stats",
+        "enabled": false
+      },
+      {
+        "id": "daily_usage",
+        "enabled": false
+      },
+      {
+        "id": "provider_burn",
+        "enabled": false
+      },
+      {
+        "id": "upstream_providers",
+        "enabled": false
+      },
+      {
+        "id": "other_data",
+        "enabled": false
+      }
+    ],
+    "detail_sections": [
+      {
+        "id": "usage",
+        "enabled": true
+      },
+      {
+        "id": "spending",
+        "enabled": false
+      },
+      {
+        "id": "models",
+        "enabled": true
+      },
+      {
+        "id": "clients",
+        "enabled": true
+      },
+      {
+        "id": "projects",
+        "enabled": false
+      },
+      {
+        "id": "tools",
+        "enabled": false
+      },
+      {
+        "id": "mcp",
+        "enabled": true
+      },
+      {
+        "id": "languages",
+        "enabled": true
+      },
+      {
+        "id": "code_stats",
+        "enabled": true
+      },
+      {
+        "id": "trends",
+        "enabled": true
+      },
+      {
+        "id": "activity_heatmap",
+        "enabled": true
+      },
+      {
+        "id": "cost_requests",
+        "enabled": true
+      },
+      {
+        "id": "forecast",
+        "enabled": true
+      },
+      {
+        "id": "upstream",
+        "enabled": true
+      },
+      {
+        "id": "provider_burn",
+        "enabled": true
+      },
+      {
+        "id": "other_data",
+        "enabled": true
+      },
+      {
+        "id": "timers",
+        "enabled": true
+      },
+      {
+        "id": "info",
+        "enabled": true
+      }
+    ],
+    "hide_sections_with_no_data": true
+  },
+  "model_normalization": {
+    "enabled": true,
+    "group_by": "lineage",
+    "min_confidence": 0.8
+  },
+  "auto_detect": true,
+  "accounts": null,
+  "auto_detected_accounts": [
+    {
+      "id": "claude-code",
+      "provider": "claude_code",
+      "auth": "local",
+      "provider_paths": {
+        "account_config": "/Users/gabi/.claude.json"
+      }
+    },
+    {
+      "id": "codex-cli",
+      "provider": "codex",
+      "auth": "local"
+    },
+    {
+      "id": "command_code",
+      "provider": "command_code",
+      "auth": "api_key",
+      "api_key_env": "COMMAND_CODE_API_KEY"
+    },
+    {
+      "id": "ollama-local",
+      "provider": "ollama",
+      "auth": "local",
+      "api_key_env": "OLLAMA_API_KEY",
+      "binary": "/usr/local/bin/ollama",
+      "base_url": "http://127.0.0.1:11434"
+    },
+    {
+      "id": "copilot",
+      "provider": "copilot",
+      "auth": "cli",
+      "binary": "/opt/homebrew/bin/gh"
+    },
+    {
+      "id": "gemini-cli",
+      "provider": "gemini_cli",
+      "auth": "oauth",
+      "binary": "/opt/homebrew/bin/gemini"
+    },
+    {
+      "id": "antigravity",
+      "provider": "antigravity",
+      "auth": "local",
+      "binary": "/Users/gabi/.local/bin/agy"
+    },
+    {
+      "id": "openclaw",
+      "provider": "openclaw",
+      "auth": "local",
+      "binary": "/opt/homebrew/bin/openclaw"
+    },
+    {
+      "id": "pi",
+      "provider": "pi",
+      "auth": "local",
+      "binary": "/Users/gabi/.bun/bin/pi"
+    }
+  ],
+  "integrations": {
+    "antigravity": {
+      "installed": true,
+      "version": "0.26.3"
+    }
+  },
+  "export": {
+    "target": "",
+    "interval_seconds": 0,
+    "machine_name": ""
+  },
+  "hub": {
+    "listen_addr": "",
+    "stale_timeout_seconds": 0
+  },
+  "tmux": {
+    "alerts": {}
+  }
+}
