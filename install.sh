@@ -29,6 +29,7 @@ ACTION="install"
 TARGET="all"
 SKIP_DEPS=0
 SKIP_EXTERNAL=0
+SKIP_CONFIGS=0
 OFFLINE_OK=0
 INCLUDE_CLAUDE=0
 QUIET=0
@@ -41,6 +42,7 @@ while [[ $# -gt 0 ]]; do
     --check-models) ACTION="check-models"; shift ;;
     --skip-deps) SKIP_DEPS=1; shift ;;
     --skip-external) SKIP_EXTERNAL=1; shift ;;
+    --skip-configs) SKIP_CONFIGS=1; shift ;;
     --offline-ok) OFFLINE_OK=1; shift ;;
     --include-claude) INCLUDE_CLAUDE=1; shift ;;
     --quiet) QUIET=1; shift ;;
@@ -146,6 +148,11 @@ if [[ "$ACTION" == "uninstall" ]]; then
   if [[ "$TARGET" == "all" || "$TARGET" == "antigravity" ]]; then
     prune_repo_links "${ANTIGRAVITY_DIR}/agents" ""
     log "Removed hub-managed agents from ${ANTIGRAVITY_DIR}/agents"
+  fi
+  if [[ "$SKIP_CONFIGS" -eq 0 && -f "${REPO_DIR}/scripts/manage-configs.py" ]] && command -v python3 >/dev/null 2>&1; then
+    CFG_UNLINK_ARGS=(--repo-root "$REPO_DIR" unlink)
+    [[ "$QUIET" -eq 1 ]] && CFG_UNLINK_ARGS+=(--quiet)
+    python3 "${REPO_DIR}/scripts/manage-configs.py" "${CFG_UNLINK_ARGS[@]}"
   fi
   exit 0
 fi
@@ -264,6 +271,14 @@ if [[ "$TARGET" == "all" || "$TARGET" == "antigravity" ]]; then
   log "Linked ${#AGY_AGENTS[@]} Antigravity agents (${MODE}) -> ${ANTIGRAVITY_DIR}/agents"
 fi
 
+# 7. Link tracked OpenCode & OpenUsage configs (auto-backs up existing local files)
+if [[ "$SKIP_CONFIGS" -eq 0 && -f "${REPO_DIR}/scripts/manage-configs.py" ]] && command -v python3 >/dev/null 2>&1; then
+  CFG_ARGS=(--repo-root "$REPO_DIR" link)
+  [[ "$MODE" == "copy" ]] && CFG_ARGS+=(--copy)
+  [[ "$QUIET" -eq 1 ]] && CFG_ARGS+=(--quiet)
+  python3 "${REPO_DIR}/scripts/manage-configs.py" "${CFG_ARGS[@]}"
+fi
+
 if [[ "$QUIET" -eq 0 ]]; then
   echo ""
   echo "skills-repo installed (${#SKILL_NAMES[@]} skills linked)."
@@ -271,9 +286,11 @@ if [[ "$QUIET" -eq 0 ]]; then
     echo "Fish shell note: make sure ~/.local/bin and ~/.opencode/bin are in your PATH:"
     echo "  fish_add_path ~/.local/bin ~/.opencode/bin"
   fi
-  echo "Manage skills & dependencies anytime with:"
+  echo "Manage skills, configs & dependencies anytime with:"
   echo "  ./skills-ctl.sh list"
   echo "  ./skills-ctl.sh deps"
+  echo "  ./skills-ctl.sh configs"
+  echo "  ./skills-ctl.sh import-config <opencode|openusage|all>"
   echo "  ./skills-ctl.sh add <name> <git-url> [--subpath <path>] [--collection]"
   echo "  ./skills-ctl.sh remove <name>"
   echo "  ./skills-ctl.sh new <name>"

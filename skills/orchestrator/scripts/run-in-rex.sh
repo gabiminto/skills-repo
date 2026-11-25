@@ -49,6 +49,12 @@ find_rex() {
   return 1
 }
 
+rex_server_reachable() {
+  local bin="$1"
+  [[ -n "${REX_SESSION:-}" ]] && return 0
+  "$bin" list >/dev/null 2>&1 || "$bin" session list >/dev/null 2>&1
+}
+
 REX_BIN=""
 if [[ "$USE_REX" != "false" ]]; then
   REX_BIN="$(find_rex || true)"
@@ -61,7 +67,7 @@ if [[ "$USE_REX" == "true" ]]; then
   else
     echo "Warning: --rex requested but rex CLI not found; running directly." >&2
   fi
-elif [[ "$USE_REX" == "auto" && -n "$REX_BIN" && -n "${REX_SESSION:-}" ]]; then
+elif [[ "$USE_REX" == "auto" && -n "$REX_BIN" ]] && rex_server_reachable "$REX_BIN"; then
   SHOULD_USE_REX=true
 fi
 

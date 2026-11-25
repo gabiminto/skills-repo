@@ -56,16 +56,18 @@ Ensure `.opencode-orch/` is git-ignored (or excluded from commits) unless the us
    - Current usage snapshot (if `openusage` / `agy` returned data) and fallback plan.
 6. **Wait for user approval** before initializing execution or spawning workers.
 
-### Step 2: Initialize the Run Workspace & Progress Server Pane
+### Step 2: Initialize the Run Workspace & Progress Server Pane (Always Use Rex When Available)
 
-After approval, initialize the run directory and launch the live **Progress Update Server** in its own Rex pane (displays usage limits, activation timers, ledger/handoff/message-board progress, and live cutoff adjustment controls):
+After approval, initialize the run directory and **always** launch the live **Progress Update Server** in its own Rex pane whenever `rex` is installed or reachable (do not silently run it in the background when Rex is available):
 
 ```bash
 RUN_DIR="$(bash scripts/init-workspace.sh "<short-slug>")"
 bash scripts/start-progress-server.sh --run-dir "$RUN_DIR"
 ```
 
-Read `references/templates.md` for the exact formats of `ledger.md`, `message-board.md`, task briefs, wave updates, and decision briefs. Populate `ledger.md` with the approved task list and current git base SHA (`git rev-parse --short HEAD`), and share the progress server URL (`$RUN_DIR/progress-url.txt`) with the user.
+`start-progress-server.sh` automatically detects a reachable Rex Server (even when `REX_SESSION` isn't exported in a subshell), pops up a labeled Rex pane streaming live CLI telemetry, serves the auto dark/light dashboard with rendered Markdown message boards, exposes private Tailscale Serve HTTPS when connected, and prints the `rex forward open` command for Rex port forwarding. Pass `--rex` to force Rex or `--no-rex` only if Rex isn't installed.
+
+Read `references/templates.md` for the exact formats of `ledger.md`, `message-board.md`, task briefs, wave updates, and decision briefs. Populate `ledger.md` with the approved task list and current git base SHA (`git rev-parse --short HEAD`), and share the URLs from `$RUN_DIR/progress-url.txt` with the user.
 
 ### Step 3: Dispatch Workers (Hybrid Loop in Visible Rex Panes)
 

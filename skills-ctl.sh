@@ -35,6 +35,29 @@ case "$CMD" in
     python3 "${REPO_DIR}/scripts/sync-external.py" --repo-root "$REPO_DIR" manifest list
     echo ""
     python3 "${REPO_DIR}/scripts/manage-deps.py" --repo-root "$REPO_DIR" list
+    echo ""
+    python3 "${REPO_DIR}/scripts/manage-configs.py" --repo-root "$REPO_DIR" list
+    ;;
+
+  configs)
+    python3 "${REPO_DIR}/scripts/manage-configs.py" --repo-root "$REPO_DIR" list
+    ;;
+
+  import-config)
+    APP="${1:-all}"
+    if [[ "$APP" != "opencode" && "$APP" != "openusage" && "$APP" != "all" ]]; then
+      echo "Usage: ./skills-ctl.sh import-config <opencode|openusage|all> [--allow-secrets]" >&2
+      exit 2
+    fi
+    [[ $# -gt 0 ]] && shift
+    IMP_ARGS=(--repo-root "$REPO_DIR" import "$APP")
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --allow-secrets) IMP_ARGS+=(--allow-secrets); shift ;;
+        *) echo "Unknown option: $1" >&2; exit 2 ;;
+      esac
+    done
+    python3 "${REPO_DIR}/scripts/manage-configs.py" "${IMP_ARGS[@]}"
     ;;
 
   deps)

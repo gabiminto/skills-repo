@@ -87,6 +87,21 @@
       "uninstall": {
         "npm": "npm uninstall -g lim"
       }
+    },
+    {
+      "name": "gemini-api",
+      "check_cmd": "gemini-api",
+      "description": "Google Gemini API CLI for media generation, multimodal analysis, transcription, and managed agents",
+      "required_by": ["gemini-api", "gemini-frontend-design"],
+      "install": {
+        "macos": "curl -fsSL https://raw.githubusercontent.com/google-gemini/gemini-api-cli/main/scripts/install.sh | bash",
+        "linux": "curl -fsSL https://raw.githubusercontent.com/google-gemini/gemini-api-cli/main/scripts/install.sh | bash"
+      },
+      "upgrade": {
+        "macos": "curl -fsSL https://raw.githubusercontent.com/google-gemini/gemini-api-cli/main/scripts/install.sh | bash",
+        "linux": "curl -fsSL https://raw.githubusercontent.com/google-gemini/gemini-api-cli/main/scripts/install.sh | bash"
+      },
+      "uninstall": {}
     }
   ],
   "external_skills": [
@@ -99,11 +114,19 @@
       "mode": "single"
     },
     {
-      "name": "frontend-design",
+      "name": "gemini-frontend-design",
       "type": "git",
-      "repo": "https://github.com/anthropics/skills.git",
+      "repo": "https://github.com/google-gemini/demolab.git",
       "ref": "main",
-      "subpath": "skills/frontend-design",
+      "subpath": "skills/gemini-frontend-design",
+      "mode": "single"
+    },
+    {
+      "name": "draw-icons",
+      "type": "git",
+      "repo": "https://github.com/ronykax/skills.git",
+      "ref": "main",
+      "subpath": "skills/draw-icons",
       "mode": "single"
     },
     {

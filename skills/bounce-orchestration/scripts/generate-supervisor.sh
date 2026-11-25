@@ -153,15 +153,22 @@ def find_rex() -> str | None:
 
 
 def rex_enabled() -> tuple[bool, str | None]:
-    """Return (use_rex, rex_bin_path) based on BOUNCE_USE_REX and REX_SESSION."""
+    """Return (use_rex, rex_bin_path) whenever Rex Server is reachable (even without REX_SESSION)."""
     if USE_REX == "false":
         return False, None
     rex_bin = find_rex()
     if not rex_bin:
         return False, None
-    if USE_REX == "true":
+    if USE_REX == "true" or os.environ.get("REX_SESSION"):
         return True, rex_bin
-    return bool(os.environ.get("REX_SESSION")), rex_bin
+    for probe in ([rex_bin, "list"], [rex_bin, "session", "list"]):
+        try:
+            res = subprocess.run(probe, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+            if res.returncode == 0:
+                return True, rex_bin
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return False, None
 
 
 def log(message: str) -> None:
@@ -219,6 +226,7 @@ def write_status(state: str, **extra) -> None:
     head, _ = git_state()
     payload = {
         "updated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "pid": os.getpid(),
         "state": state,
         "head": head,
         **extra,
@@ -544,7 +552,18 @@ def main():
         if not launched:
             cutoff = current_cutoff(cutoff)
             sleep_time = max(0, min(180, cutoff - 240 - time.time()))
-            write_status("sleeping", waves=wave_count, sleep_s=int(sleep_time), cutoff=local_deadline)
+            active_backoffs = {
+                k: dt.datetime.fromtimestamp(v).strftime("%Y-%m-%d %H:%M:%S")
+                for k, v in retry_until.items()
+                if v > time.time()
+            }
+            write_status(
+                "sleeping",
+                waves=wave_count,
+                sleep_s=int(sleep_time),
+                cutoff=local_deadline,
+                retry_until=active_backoffs,
+            )
             if sleep_time > 0:
                 time.sleep(sleep_time)
 
@@ -615,6 +634,166 @@ if __name__ == "__main__":
             write_status("stopped_manually")
             log("Supervisor stopped manually")
 PYTHON_EOF
+
+# Generate the outer auto-recovery watchdog (restarts run.py if it drops out before cutoff)
+cat > "$RUN_DIR/watchdog.py" << 'WATCHDOG_EOF'
+"""Outer watchdog that restarts run.py if it stops prematurely before cutoff."""
+
+from __future__ import annotations
+
+import datetime as dt
+import fcntl
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+RUN = Path(__file__).resolve().parent
+STOP_REQUESTED = False
+
+
+def handle_stop(_signum, _frame):
+    global STOP_REQUESTED
+    STOP_REQUESTED = True
+
+
+def log(message: str) -> None:
+    line = f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} [watchdog] {message}"
+    print(line, flush=True)
+    with (RUN / "supervisor.log").open("a") as f:
+        print(line, file=f)
+
+
+def current_cutoff() -> float | None:
+    try:
+        raw = (RUN / "cutoff").read_text().strip()
+        return dt.datetime.fromisoformat(raw).timestamp()
+    except (OSError, ValueError):
+        return None
+
+
+def write_watchdog_state(state: str, **extra) -> None:
+    payload = {
+        "active": state in ("monitoring", "restarting"),
+        "pid": os.getpid(),
+        "state": state,
+        "updated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        **extra,
+    }
+    (RUN / "watchdog.json").write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def main() -> int:
+    signal.signal(signal.SIGTERM, handle_stop)
+    signal.signal(signal.SIGINT, handle_stop)
+
+    pass_args = [a for a in sys.argv[1:] if a != "--no-wait"]
+    restarts = 0
+    last_restart_at: str | None = None
+    last_exit_code: int | None = None
+    cooldowns = [30, 60, 120, 300]
+
+    log("Watchdog armed: will restart run.py automatically if it exits before cutoff.")
+
+    while not STOP_REQUESTED:
+        cutoff = current_cutoff()
+        if (RUN / "complete").exists():
+            write_watchdog_state("stopped_complete", restarts=restarts, last_restart_at=last_restart_at, last_exit_code=last_exit_code)
+            log("Run marked complete; watchdog exiting cleanly.")
+            return 0
+        if (RUN / "stop-watchdog").exists():
+            write_watchdog_state("stopped_manual", restarts=restarts, last_restart_at=last_restart_at, last_exit_code=last_exit_code)
+            log("stop-watchdog file detected; watchdog exiting.")
+            return 0
+        if cutoff is not None and time.time() >= cutoff - 240:
+            write_watchdog_state("stopped_cutoff", restarts=restarts, last_restart_at=last_restart_at, last_exit_code=last_exit_code)
+            log("Hard cutoff reached; watchdog exiting cleanly.")
+            return 0
+
+        cmd = [sys.executable, str(RUN / "run.py"), *pass_args]
+        proc = subprocess.Popen(cmd, cwd=str(RUN))
+        write_watchdog_state(
+            "monitoring",
+            supervisor_pid=proc.pid,
+            restarts=restarts,
+            last_restart_at=last_restart_at,
+            last_exit_code=last_exit_code,
+            next_restart_at=None,
+        )
+
+        while proc.poll() is None:
+            if STOP_REQUESTED:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                write_watchdog_state("stopped_manual", supervisor_pid=None, restarts=restarts, last_restart_at=last_restart_at, last_exit_code=proc.returncode)
+                log("Watchdog stopped manually.")
+                return 0
+            time.sleep(2)
+
+        last_exit_code = proc.returncode
+        # Check if supervisor stopped cleanly because work finished, cutoff arrived, or user stopped it
+        try:
+            st = json.loads((RUN / "status.json").read_text()).get("state")
+        except (OSError, json.JSONDecodeError):
+            st = None
+
+        cutoff = current_cutoff()
+        if (RUN / "complete").exists() or st == "complete":
+            write_watchdog_state("stopped_complete", supervisor_pid=None, restarts=restarts, last_restart_at=last_restart_at, last_exit_code=last_exit_code)
+            log("Supervisor finished (complete); watchdog exiting.")
+            return 0
+        if st == "stopped_manually" or (RUN / "stop-watchdog").exists():
+            write_watchdog_state("stopped_manual", supervisor_pid=None, restarts=restarts, last_restart_at=last_restart_at, last_exit_code=last_exit_code)
+            log("Supervisor stopped manually; watchdog exiting.")
+            return 0
+        if cutoff is not None and time.time() >= cutoff - 240:
+            write_watchdog_state("stopped_cutoff", supervisor_pid=None, restarts=restarts, last_restart_at=last_restart_at, last_exit_code=last_exit_code)
+            log("Supervisor exited at cutoff; watchdog exiting.")
+            return 0
+
+        # Premature exit before cutoff! Schedule automatic restart.
+        wait_s = cooldowns[min(restarts, len(cooldowns) - 1)]
+        next_at = dt.datetime.fromtimestamp(time.time() + wait_s).strftime("%Y-%m-%d %H:%M:%S")
+        restarts += 1
+        last_restart_at = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        log(f"Supervisor exited prematurely (code={last_exit_code}, state={st}); restarting in {wait_s}s (attempt #{restarts}).")
+        write_watchdog_state(
+            "restarting",
+            supervisor_pid=None,
+            restarts=restarts,
+            last_restart_at=last_restart_at,
+            last_exit_code=last_exit_code,
+            next_restart_at=next_at,
+        )
+        # Drop --wait-for-sol-80 on subsequent restarts if handoff already happened
+        if (RUN / "handoff-requested").exists() or (RUN / "resume-now").exists():
+            pass_args = [a for a in pass_args if a != "--wait-for-sol-80"]
+
+        end_wait = time.time() + wait_s
+        while time.time() < end_wait and not STOP_REQUESTED:
+            if (RUN / "complete").exists() or (RUN / "stop-watchdog").exists():
+                break
+            time.sleep(2)
+
+    write_watchdog_state("stopped_manual", supervisor_pid=None, restarts=restarts, last_restart_at=last_restart_at, last_exit_code=last_exit_code)
+    return 0
+
+
+if __name__ == "__main__":
+    with (RUN / "watchdog.lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Another watchdog is already running on this run directory.", file=sys.stderr)
+            sys.exit(1)
+        raise SystemExit(main())
+WATCHDOG_EOF
 
 # Inject environment-based configuration (including REX_SESSION if present)
 cat > "$RUN_DIR/.env" << EOF
@@ -698,10 +877,10 @@ if [[ ! -f "$RUN_DIR/handoff.md" ]]; then
 EOF
 fi
 
-echo "Supervisor generated at $RUN_DIR/run.py (cutoff: $CUTOFF, rex: $USE_REX)"
-echo "Edit $RUN_DIR/handoff.md with the initial scope, then launch:"
+echo "Supervisor generated at $RUN_DIR/run.py + auto-recovery $RUN_DIR/watchdog.py (cutoff: $CUTOFF, rex: $USE_REX)"
+echo "Edit $RUN_DIR/handoff.md with the initial scope, then launch with auto-recovery:"
 if [[ -n "$WAIT_FLAG" ]]; then
-  echo "  python3 $RUN_DIR/run.py --wait-for-sol-80"
+  echo "  python3 $RUN_DIR/watchdog.py --wait-for-sol-80"
 else
-  echo "  python3 $RUN_DIR/run.py"
+  echo "  python3 $RUN_DIR/watchdog.py"
 fi

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Zero-dependency local Progress Update Server for Orchestrator & Bounce Orchestration.
+"""Zero-dependency Progress Update Server for Orchestrator & Bounce Orchestration.
 
-Serves a live auto-refreshing telemetry dashboard + JSON API showing:
+Serves a live auto-refreshing dashboard + JSON API with:
+- Automatic OS dark/light theme sync (plus Auto / Light / Dark toggle)
 - Live provider usage limits (Antigravity `agy -p /usage` & OpenUsage daemon)
-- Activation timers (hard cutoff countdown, next sleep/retry/review, provider resets)
-- Progress report (status.json, metrics.jsonl, ledger.md, handoff.md, message-board.md, supervisor.log)
-- Interactive controls to adjust the bounce orchestration end time (cutoff) live
-- Private Tailscale Serve HTTPS proxy when available
+- Activation timers, hard cutoff countdown, and live end-time editor
+- Auto-recovery / Watchdog status view (watchdog.json + live PID liveness + provider retry backoffs)
+- Proper Markdown rendering for message-board.md, handoff.md, and ledger.md
+- Verbose, timestamped CLI telemetry output for Rex panes
+- Private Tailscale Serve HTTPS proxy + Rex port forwarding support
 
 Usage:
   python3 progress-server.py --run-dir .opencode-orch/<run-id> [--host 127.0.0.1] [--port 8765]
@@ -27,7 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{Path.home()}/.local/bin:{os.environ.get('PATH', '')}"
+os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{Path.home()}/.local/bin:{Path.home()}/.opencode/bin:{os.environ.get('PATH', '')}"
 
 USAGE_CACHE: dict = {
     "updated_at": None,
@@ -37,14 +39,16 @@ USAGE_CACHE: dict = {
 USAGE_LOCK = threading.Lock()
 SERVER_META: dict = {
     "local_url": None,
+    "localhost_url": None,
     "tailscale_url": None,
+    "rex_forward_cmd": None,
     "verbose": True,
     "log_http": False,
 }
 
 
 def cli_log(tag: str, message: str) -> None:
-    """Print a clean, timestamped telemetry line to the CLI/Rex pane."""
+    """Print a timestamped telemetry line to the CLI/Rex pane."""
     if not SERVER_META.get("verbose", True):
         return
     ts = dt.datetime.now().strftime("%H:%M:%S")
@@ -59,6 +63,16 @@ def fmt_duration_short(sec: int | None) -> str:
     h, rem = divmod(sec, 3600)
     m, s = divmod(rem, 60)
     return f"{sign}{h}h {m:02d}m {s:02d}s" if h else f"{sign}{m}m {s:02d}s"
+
+
+def pid_alive(pid: int | None) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
 
 
 def summarize_usage(agy_data: dict, ou_data: dict) -> str:
@@ -171,9 +185,31 @@ def usage_poller_loop(interval_s: int = 60) -> None:
         time.sleep(interval_s)
 
 
+def get_watchdog_info(run_dir: Path, status: dict) -> dict:
+    raw = read_json_safe(run_dir / "watchdog.json")
+    has_script = (run_dir / "watchdog.py").is_file()
+    wd_pid = raw.get("pid")
+    sup_pid = raw.get("supervisor_pid") or status.get("pid")
+    wd_alive = pid_alive(wd_pid)
+    sup_alive = pid_alive(sup_pid)
+    return {
+        "script_present": has_script,
+        "armed": bool(raw.get("active")) and wd_alive,
+        "watchdog_alive": wd_alive,
+        "supervisor_alive": sup_alive,
+        "state": raw.get("state") or ("armed" if wd_alive else "inactive"),
+        "restarts": raw.get("restarts", 0),
+        "last_restart_at": raw.get("last_restart_at"),
+        "next_restart_at": raw.get("next_restart_at"),
+        "last_exit_code": raw.get("last_exit_code"),
+        "retry_until": status.get("retry_until") or {},
+    }
+
+
 def state_watcher_loop(run_dir: Path, interval_s: int = 5) -> None:
-    """Watch status.json, metrics.jsonl, and run flags and emit live CLI telemetry on changes."""
+    """Watch status.json, watchdog.json, metrics.jsonl, and run flags for CLI logs."""
     last_state_sig: tuple | None = None
+    last_wd_sig: tuple | None = None
     last_wave_count = len(read_jsonl_safe(run_dir / "metrics.jsonl", limit=200))
     last_flags: tuple[bool, bool, bool] | None = None
 
@@ -201,6 +237,13 @@ def state_watcher_loop(run_dir: Path, interval_s: int = 5) -> None:
                 cli_log("state", f"{st}{prov}{mode}{waves}{sleep_s}{head}{rem}")
             last_state_sig = state_sig
 
+        wd = get_watchdog_info(run_dir, status)
+        wd_sig = (wd["armed"], wd["state"], wd["restarts"], wd["next_restart_at"])
+        if wd_sig != last_wd_sig and (wd["armed"] or wd["restarts"] > 0):
+            nxt = f" next_restart={wd['next_restart_at']}" if wd["next_restart_at"] else ""
+            cli_log("watch", f"state={wd['state']} armed={wd['armed']} restarts={wd['restarts']}{nxt}")
+        last_wd_sig = wd_sig
+
         metrics = read_jsonl_safe(run_dir / "metrics.jsonl", limit=200)
         if len(metrics) > last_wave_count:
             for w in metrics[last_wave_count:]:
@@ -220,7 +263,7 @@ def state_watcher_loop(run_dir: Path, interval_s: int = 5) -> None:
         )
         if last_flags is not None and flags != last_flags:
             if flags[0] and not last_flags[0]:
-                cli_log("flag", "Run marked COMPLETE (complete file detected).")
+                cli_log("flag", "Run marked complete (complete file detected).")
             if flags[1] and not last_flags[1]:
                 cli_log("flag", "Handoff requested (handoff-requested file detected).")
             if flags[2] and not last_flags[2]:
@@ -278,13 +321,17 @@ def update_cutoff(run_dir: Path, new_cutoff_iso: str | None = None, delta_minute
 def build_state_payload(run_dir: Path) -> dict:
     with USAGE_LOCK:
         usage_copy = json.loads(json.dumps(USAGE_CACHE))
+    status = read_json_safe(run_dir / "status.json")
     return {
         "now": dt.datetime.now().isoformat(timespec="seconds"),
         "run_id": run_dir.name,
         "run_dir": str(run_dir),
+        "localhost_url": SERVER_META.get("localhost_url"),
         "tailscale_url": SERVER_META.get("tailscale_url"),
+        "rex_forward_cmd": SERVER_META.get("rex_forward_cmd"),
         "cutoff": get_cutoff_info(run_dir),
-        "status": read_json_safe(run_dir / "status.json"),
+        "status": status,
+        "watchdog": get_watchdog_info(run_dir, status),
         "metrics": read_jsonl_safe(run_dir / "metrics.jsonl", limit=30),
         "usage": usage_copy,
         "complete": (run_dir / "complete").exists(),
@@ -298,483 +345,519 @@ def build_state_payload(run_dir: Path) -> dict:
 
 
 DASHBOARD_HTML = """<!doctype html>
-<html lang="en">
+<html lang="en" data-theme="auto">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Telemetry · Orchestrator Mission Control</title>
+<title>Orchestrator Progress</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <style>
   :root {
-    --bg: #070a0f;
-    --bg-elevated: #0e131c;
-    --bg-inset: #090d14;
-    --border: rgba(148, 163, 184, 0.16);
-    --border-bright: rgba(148, 163, 184, 0.34);
-    --text: #eef2f7;
-    --muted: #7c8aa0;
-    --amber: #f59e0b;
-    --amber-dim: rgba(245, 158, 11, 0.14);
-    --emerald: #10b981;
-    --emerald-dim: rgba(16, 185, 129, 0.14);
-    --cyan: #22d3ee;
-    --cyan-dim: rgba(34, 211, 238, 0.12);
-    --crimson: #ef4444;
-    --crimson-dim: rgba(239, 68, 68, 0.15);
-    --font-display: 'Syne', ui-sans-serif, system-ui, sans-serif;
-    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    color-scheme: light dark;
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --surface-inset: #eef1f5;
+    --border: rgba(15, 23, 42, 0.11);
+    --border-strong: rgba(15, 23, 42, 0.22);
+    --text: #111827;
+    --muted: #526071;
+    --accent: #1d4ed8;
+    --accent-soft: rgba(29, 78, 216, 0.09);
+    --ok: #047857;
+    --ok-soft: rgba(4, 120, 87, 0.10);
+    --warn: #b45309;
+    --warn-soft: rgba(180, 83, 9, 0.11);
+    --err: #b91c1c;
+    --err-soft: rgba(185, 28, 28, 0.10);
+
+    --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --text-heading: 1.0625rem;
+    --text-body: 0.9375rem;
+    --text-sm: 0.8125rem;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0b0f14;
+      --surface: #121821;
+      --surface-inset: #0e131b;
+      --border: rgba(226, 232, 240, 0.11);
+      --border-strong: rgba(226, 232, 240, 0.24);
+      --text: #eef2f6;
+      --muted: #93a1b5;
+      --accent: #60a5fa;
+      --accent-soft: rgba(96, 165, 250, 0.14);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.14);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.14);
+      --err: #f87171;
+      --err-soft: rgba(248, 113, 113, 0.14);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b0f14;
+    --surface: #121821;
+    --surface-inset: #0e131b;
+    --border: rgba(226, 232, 240, 0.11);
+    --border-strong: rgba(226, 232, 240, 0.24);
+    --text: #eef2f6;
+    --muted: #93a1b5;
+    --accent: #60a5fa;
+    --accent-soft: rgba(96, 165, 250, 0.14);
+    --ok: #34d399;
+    --ok-soft: rgba(52, 211, 153, 0.14);
+    --warn: #fbbf24;
+    --warn-soft: rgba(251, 191, 36, 0.14);
+    --err: #f87171;
+    --err-soft: rgba(248, 113, 113, 0.14);
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
   }
 
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; min-height: 100%; }
 
   body {
-    background-color: var(--bg);
-    background-image:
-      radial-gradient(ellipse 75% 45% at 15% -5%, rgba(245, 158, 11, 0.10), transparent 65%),
-      radial-gradient(ellipse 65% 40% at 88% 0%, rgba(34, 211, 238, 0.08), transparent 60%),
-      linear-gradient(rgba(148, 163, 184, 0.04) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
-    background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+    background: var(--bg);
     color: var(--text);
-    font-family: var(--font-mono);
-    font-size: 13px;
-    line-height: 1.5;
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: 1.55;
+    font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
+    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  .shell {
-    max-width: 1440px;
+  .wrap {
+    max-width: 1360px;
     margin: 0 auto;
-    padding: 24px 24px 48px;
+    padding: 0 24px 56px;
   }
 
-  @keyframes riseIn {
-    from { opacity: 0; transform: translateY(10px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
-  @keyframes pulseBeacon {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); opacity: 1; }
-    60%      { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); opacity: 0.75; }
-  }
-
-  /* Header */
   .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
-    align-items: flex-end;
-    gap: 16px;
-    padding-bottom: 18px;
-    margin-bottom: 20px;
-    border-bottom: 1px solid var(--border);
-    animation: riseIn 0.35s ease both;
-  }
-  .eyebrow {
-    display: inline-flex;
     align-items: center;
-    gap: 8px;
-    font-size: 11px;
-    letter-spacing: 0.16em;
-    text-transform: uppercase;
-    color: var(--amber);
-    margin-bottom: 6px;
+    gap: 16px;
+    padding: 18px 0;
+    margin-bottom: 24px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
   }
-  .beacon {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--emerald);
-    animation: pulseBeacon 2.2s infinite;
+  .brand-block {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 14px;
   }
-  .beacon.warn { background: var(--amber); }
-  .beacon.err  { background: var(--crimson); }
-
   h1 {
     margin: 0;
-    font-family: var(--font-display);
-    font-size: clamp(24px, 3vw, 34px);
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    line-height: 1.08;
-    color: var(--text);
+    font-size: clamp(1.375rem, 2.2vw, 1.75rem);
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.15;
   }
-  .subline {
-    margin-top: 6px;
+  .run-meta {
+    font-size: var(--text-sm);
     color: var(--muted);
-    font-size: 12px;
+  }
+  .nav-controls {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
     align-items: center;
+    gap: 12px;
   }
-  .ts-pill {
+  .ext-link {
+    font-size: var(--text-sm);
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 500;
+  }
+  .ext-link:hover { text-decoration: underline; }
+
+  .segmented {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 2px 9px;
-    border-radius: 4px;
-    background: var(--cyan-dim);
-    border: 1px solid rgba(34, 211, 238, 0.35);
-    color: var(--cyan);
-    text-decoration: none;
-    font-size: 11px;
+    background: var(--surface-inset);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 2px;
   }
-  .ts-pill:hover { background: rgba(34, 211, 238, 0.22); }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
-  }
-  .status-chip {
-    padding: 6px 12px;
-    border-radius: 4px;
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    border: 1px solid var(--border-bright);
-    background: var(--bg-elevated);
-  }
-  .status-chip.ok   { color: var(--emerald); border-color: rgba(16, 185, 129, 0.45); background: var(--emerald-dim); }
-  .status-chip.warn { color: var(--amber);   border-color: rgba(245, 158, 11, 0.45); background: var(--amber-dim); }
-  .status-chip.err  { color: var(--crimson); border-color: rgba(239, 68, 68, 0.5);   background: var(--crimson-dim); }
-
-  button {
-    font-family: var(--font-mono);
-    font-size: 12px;
+  .segmented button {
+    appearance: none;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
     font-weight: 500;
-    color: var(--text);
-    background: var(--bg-elevated);
-    border: 1px solid var(--border-bright);
-    border-radius: 4px;
-    padding: 7px 12px;
+    padding: 5px 11px;
+    border-radius: 5px;
     cursor: pointer;
-    transition: border-color 0.15s, background 0.15s, transform 0.1s;
+    transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  button:hover { border-color: var(--amber); background: #141b27; }
-  button:active { transform: translateY(1px); }
-  button.primary {
-    background: var(--amber);
-    color: #090d14;
-    border-color: var(--amber);
-    font-weight: 600;
+  .segmented button:hover { color: var(--text); }
+  .segmented button.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
   }
-  button.primary:hover { background: #fbbf24; border-color: #fbbf24; }
-  button.cyan-btn {
-    background: var(--cyan-dim);
-    color: var(--cyan);
-    border-color: rgba(34, 211, 238, 0.45);
-  }
-  button.cyan-btn:hover { background: rgba(34, 211, 238, 0.22); }
 
-  /* Bento Telemetry Grid */
-  .bento {
+  .btn {
+    appearance: none;
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    font-weight: 600;
+    padding: 7px 14px;
+    border-radius: 7px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #ffffff;
+  }
+  :root[data-theme="dark"] .btn-primary { color: #08101c; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .btn-primary { color: #08101c; }
+  }
+  .btn-primary:hover { opacity: 0.92; }
+
+  .grid {
     display: grid;
-    grid-template-columns: repeat(12, 1fr);
-    gap: 16px;
-    margin-bottom: 16px;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 20px;
   }
   .span-7 { grid-column: span 7; }
   .span-5 { grid-column: span 5; }
-  .span-12 { grid-column: span 12; }
   .span-6 { grid-column: span 6; }
-
+  .span-12 { grid-column: span 12; }
   @media (max-width: 960px) {
     .span-7, .span-5, .span-6 { grid-column: span 12; }
   }
 
-  .panel {
-    position: relative;
-    background: linear-gradient(180deg, rgba(16, 22, 33, 0.94), rgba(10, 14, 21, 0.96));
+  .section {
+    background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 18px;
-    animation: riseIn 0.42s ease both;
+    border-radius: 10px;
+    padding: 20px 22px;
   }
-  .panel::before {
-    content: "";
-    position: absolute;
-    top: 0; left: 0; right: 0;
-    height: 2px;
-    background: linear-gradient(90deg, var(--amber), transparent 65%);
-    opacity: 0.55;
-    border-radius: 6px 6px 0 0;
-  }
-  .panel.cyan-top::before { background: linear-gradient(90deg, var(--cyan), transparent 65%); }
-  .panel.emerald-top::before { background: linear-gradient(90deg, var(--emerald), transparent 65%); }
-
-  .panel-head {
+  .section-head {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
+    flex-wrap: wrap;
     gap: 10px;
-    margin-bottom: 14px;
+    margin-bottom: 16px;
   }
-  .panel-title {
+  h2 {
     margin: 0;
-    font-family: var(--font-display);
-    font-size: 15px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--text);
+    font-size: var(--text-heading);
+    font-weight: 600;
+    letter-spacing: -0.015em;
   }
-  .muted { color: var(--muted); font-size: 11.5px; }
+  .muted { color: var(--muted); font-size: var(--text-sm); }
 
-  /* Countdown Hero */
-  .countdown-hero {
+  .countdown-row {
     display: flex;
     flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 16px;
+    padding-bottom: 16px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .countdown-num {
+    font-size: clamp(1.75rem, 3vw, 2.35rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+  }
+  .countdown-num.expired { color: var(--err); }
+
+  .meta-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 14px 20px;
+    padding-bottom: 18px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  .meta-label { font-size: var(--text-sm); color: var(--muted); }
+  .meta-val { font-size: var(--text-body); font-weight: 600; margin-top: 2px; }
+  .mono { font-family: var(--font-mono); font-size: var(--text-sm); }
+
+  .control-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  input[type=datetime-local] {
+    font-family: var(--font-sans);
+    font-size: var(--text-sm);
+    background: var(--surface-inset);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    padding: 6px 10px;
+  }
+  .feedback {
+    margin-top: 10px;
+    font-size: var(--text-sm);
+    color: var(--ok);
+    min-height: 20px;
+  }
+
+  .quota-item { margin-bottom: 15px; }
+  .quota-item:last-child { margin-bottom: 0; }
+  .quota-line {
+    display: flex;
     justify-content: space-between;
     align-items: baseline;
     gap: 12px;
-    padding: 14px 16px;
-    border-radius: 5px;
-    background: var(--bg-inset);
-    border: 1px solid var(--border);
-    margin-bottom: 14px;
+    margin-bottom: 6px;
+    font-size: var(--text-sm);
   }
-  .countdown-val {
-    font-size: clamp(26px, 3.2vw, 38px);
-    font-weight: 600;
-    font-variant-numeric: tabular-nums;
-    letter-spacing: -0.02em;
-    color: var(--amber);
-    line-height: 1.1;
-  }
-  .countdown-val.expired { color: var(--crimson); }
-  .countdown-meta {
-    text-align: right;
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .countdown-meta strong { color: var(--text); font-weight: 600; display: block; }
-
-  .kv-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 10px;
-    margin-bottom: 14px;
-  }
-  .kv {
-    padding: 9px 11px;
-    background: var(--bg-inset);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-  }
-  .kv-label {
-    font-size: 10px;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--muted);
-    margin-bottom: 3px;
-  }
-  .kv-value {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text);
-    word-break: break-all;
-  }
-
-  .controls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
-    margin-top: 10px;
-  }
-  input[type=datetime-local] {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    background: var(--bg-inset);
-    color: var(--text);
-    border: 1px solid var(--border-bright);
-    border-radius: 4px;
-    padding: 6px 10px;
-    color-scheme: dark;
-  }
-  .toast {
-    margin-top: 8px;
-    font-size: 12px;
-    color: var(--emerald);
-    min-height: 18px;
-  }
-
-  /* Segmented Quota Bars */
-  .quota-row { margin-bottom: 14px; }
-  .quota-row:last-child { margin-bottom: 0; }
-  .quota-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 10px;
-    margin-bottom: 5px;
-    font-size: 12px;
-  }
-  .quota-pct { font-variant-numeric: tabular-nums; font-weight: 600; }
-  .quota-pct.high { color: var(--emerald); }
-  .quota-pct.mid  { color: var(--amber); }
-  .quota-pct.low  { color: var(--crimson); }
-  .meter {
-    position: relative;
-    height: 10px;
-    background: var(--bg-inset);
-    border: 1px solid var(--border);
-    border-radius: 2px;
+  .quota-val { font-weight: 600; }
+  .quota-val.ok { color: var(--ok); }
+  .quota-val.warn { color: var(--warn); }
+  .quota-val.err { color: var(--err); }
+  .track {
+    height: 7px;
+    border-radius: 999px;
+    background: var(--surface-inset);
     overflow: hidden;
   }
-  .meter-fill {
+  .fill {
     height: 100%;
-    transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1);
-    background-image: repeating-linear-gradient(
-      90deg,
-      currentColor 0px,
-      currentColor 10px,
-      rgba(7, 10, 15, 0.45) 10px,
-      rgba(7, 10, 15, 0.45) 12px
-    );
+    border-radius: 999px;
+    transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .meter-fill.high { color: var(--emerald); }
-  .meter-fill.mid  { color: var(--amber); }
-  .meter-fill.low  { color: var(--crimson); }
+  .fill.ok { background: var(--ok); }
+  .fill.warn { background: var(--warn); }
+  .fill.err { background: var(--err); }
 
-  /* Waves Table */
+  .recovery-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 14px 22px;
+  }
+  .state-text { font-weight: 600; }
+  .state-text.ok { color: var(--ok); }
+  .state-text.warn { color: var(--warn); }
+  .state-text.err { color: var(--err); }
+
+  .backoff-list {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: var(--text-sm);
+    color: var(--muted);
+  }
+
   .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
-  th {
-    font-size: 10.5px;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    color: var(--muted);
-    font-weight: 500;
+  table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+  th, td {
+    text-align: left;
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
   }
-  tbody tr:hover { background: rgba(148, 163, 184, 0.05); }
-  .pill {
+  th { color: var(--muted); font-weight: 600; }
+  tbody tr:last-child td { border-bottom: none; }
+  .cell-status {
     display: inline-block;
-    padding: 1px 7px;
-    border-radius: 3px;
-    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 5px;
     font-weight: 600;
+    font-size: var(--text-sm);
   }
-  .pill.ok  { background: var(--emerald-dim); color: var(--emerald); }
-  .pill.err { background: var(--crimson-dim); color: var(--crimson); }
-  .pill.dim { background: rgba(148, 163, 184, 0.12); color: var(--muted); }
+  .cell-status.ok { background: var(--ok-soft); color: var(--ok); }
+  .cell-status.err { background: var(--err-soft); color: var(--err); }
+  .cell-status.neutral { background: var(--surface-inset); color: var(--muted); }
 
-  /* Log & State Viewers */
-  .tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin-bottom: 12px;
-  }
-  .tab {
-    padding: 5px 11px;
-    font-size: 11.5px;
-    border-radius: 4px;
-    background: var(--bg-inset);
+  .doc-viewer {
+    background: var(--surface-inset);
     border: 1px solid var(--border);
-    color: var(--muted);
-    cursor: pointer;
-  }
-  .tab.active {
-    color: var(--amber);
-    border-color: rgba(245, 158, 11, 0.55);
-    background: var(--amber-dim);
-  }
-  pre {
-    margin: 0;
-    padding: 14px;
-    background: var(--bg-inset);
-    border: 1px solid var(--border);
-    border-radius: 4px;
+    border-radius: 8px;
+    padding: 16px 18px;
+    max-height: 420px;
     overflow: auto;
-    max-height: 360px;
+    font-size: var(--text-body);
+    line-height: 1.6;
+  }
+  .doc-viewer > :first-child { margin-top: 0; }
+  .doc-viewer > :last-child { margin-bottom: 0; }
+  .doc-viewer h1, .doc-viewer h2, .doc-viewer h3, .doc-viewer h4 {
+    margin: 1.1em 0 0.45em;
+    font-size: var(--text-heading);
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .doc-viewer p { margin: 0 0 0.75em; max-width: 65ch; }
+  .doc-viewer ul, .doc-viewer ol { margin: 0 0 0.8em; padding-left: 1.35em; max-width: 65ch; }
+  .doc-viewer li { margin: 0.25em 0; }
+  .doc-viewer blockquote {
+    margin: 0.8em 0;
+    padding: 4px 0 4px 14px;
+    border-left: 3px solid var(--border-strong);
+    color: var(--muted);
+  }
+  .doc-viewer hr { border: none; border-top: 1px solid var(--border); margin: 1em 0; }
+  .doc-viewer code {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: var(--text-sm);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .doc-viewer pre {
+    margin: 0.8em 0;
+    padding: 12px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    overflow-x: auto;
+  }
+  .doc-viewer pre code {
+    background: transparent;
+    border: none;
+    padding: 0;
+  }
+  .doc-viewer table {
+    margin: 0.8em 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+  .doc-viewer a { color: var(--accent); text-decoration: none; }
+  .doc-viewer a:hover { text-decoration: underline; }
+
+  pre.log-viewer {
+    margin: 0;
+    background: var(--surface-inset);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 14px 16px;
+    max-height: 420px;
+    overflow: auto;
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
     line-height: 1.5;
     white-space: pre-wrap;
-    color: #d6dfec;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
   }
 </style>
 </head>
 <body>
-<div class="shell">
+<div class="wrap">
   <header class="topbar">
-    <div>
-      <div class="eyebrow"><span class="beacon" id="beacon"></span>ORCHESTRATOR TELEMETRY</div>
-      <h1 id="title">Initializing Run…</h1>
-      <div class="subline">
-        <span id="subtitle">Connecting to local state</span>
-        <a id="tsLink" class="ts-pill" style="display:none;" target="_blank" rel="noopener">Tailscale HTTPS</a>
-      </div>
+    <div class="brand-block">
+      <h1 id="title">Orchestrator progress</h1>
+      <span class="run-meta" id="subtitle">Connecting</span>
+      <a id="tsLink" class="ext-link" style="display:none;" target="_blank" rel="noopener">Tailscale HTTPS</a>
     </div>
-    <div class="actions">
-      <span class="status-chip" id="stateBadge">loading</span>
-      <button onclick="refreshUsage()">Poll Quotas</button>
-      <button onclick="fetchState()">Sync Now</button>
+    <div class="nav-controls">
+      <div class="segmented" role="group" aria-label="Color theme">
+        <button id="theme-auto" class="active" onclick="setTheme('auto')">Auto</button>
+        <button id="theme-light" onclick="setTheme('light')">Light</button>
+        <button id="theme-dark" onclick="setTheme('dark')">Dark</button>
+      </div>
+      <button class="btn" onclick="refreshUsage()">Refresh quotas</button>
     </div>
   </header>
 
-  <section class="bento">
-    <!-- Left: Schedule & Cutoff Console -->
-    <div class="panel span-7" style="animation-delay:0.05s">
-      <div class="panel-head">
-        <h2 class="panel-title">Schedule &amp; Activation</h2>
-        <span class="muted" id="clockStamp">--:--:--</span>
+  <main class="grid">
+    <section class="section span-7">
+      <div class="section-head">
+        <h2>Schedule and end time</h2>
+        <span class="muted" id="runStateLabel">Loading</span>
       </div>
 
-      <div class="countdown-hero">
+      <div class="countdown-row">
         <div>
-          <div class="kv-label">Hard Cutoff Countdown</div>
-          <div class="countdown-val" id="countdownVal">--:--:--</div>
+          <div class="meta-label">Time remaining until cutoff</div>
+          <div class="countdown-num" id="countdownVal">--</div>
         </div>
-        <div class="countdown-meta">
-          <span class="kv-label">Target End Time</span>
-          <strong id="cutoffTarget">Not configured</strong>
+        <div style="text-align:right;">
+          <div class="meta-label">Hard cutoff</div>
+          <div class="meta-val" id="cutoffTarget">Not set</div>
         </div>
       </div>
 
-      <div class="kv-grid" id="kvGrid"></div>
+      <div class="meta-strip" id="metaStrip"></div>
 
-      <div class="controls">
-        <button onclick="bumpCutoff(-30)">-30m</button>
-        <button onclick="bumpCutoff(30)">+30m</button>
-        <button onclick="bumpCutoff(60)">+1h</button>
-        <button onclick="bumpCutoff(120)">+2h</button>
-        <input type="datetime-local" id="exactCutoff" aria-label="Exact end time" />
-        <button class="primary" onclick="setExactCutoff()">Set End Time</button>
-        <button class="cyan-btn" id="resumeNowBtn" style="display:none;" onclick="triggerResumeNow()">Hand Off Now</button>
+      <div class="control-bar">
+        <div class="segmented" role="group" aria-label="Adjust end time">
+          <button onclick="bumpCutoff(-30)">-30m</button>
+          <button onclick="bumpCutoff(30)">+30m</button>
+          <button onclick="bumpCutoff(60)">+1h</button>
+          <button onclick="bumpCutoff(120)">+2h</button>
+        </div>
+        <input type="datetime-local" id="exactCutoff" aria-label="Set exact end time" />
+        <button class="btn btn-primary" onclick="setExactCutoff()">Set end time</button>
+        <button class="btn" id="resumeNowBtn" style="display:none;" onclick="triggerResumeNow()">Hand off now</button>
       </div>
-      <div class="toast" id="cutoffMsg"></div>
-    </div>
+      <div class="feedback" id="cutoffMsg"></div>
+    </section>
 
-    <!-- Right: Usage Quotas -->
-    <div class="panel cyan-top span-5" style="animation-delay:0.10s">
-      <div class="panel-head">
-        <h2 class="panel-title">Quota Remaining</h2>
-        <span class="muted" id="usageMeta">Polling…</span>
+    <section class="section span-5">
+      <div class="section-head">
+        <h2>Provider quota remaining</h2>
+        <span class="muted" id="usageMeta">Polling</span>
       </div>
       <div id="usageBox"></div>
-    </div>
+    </section>
 
-    <!-- Full width: Recent Waves -->
-    <div class="panel emerald-top span-12" style="animation-delay:0.15s">
-      <div class="panel-head">
-        <h2 class="panel-title">Execution Waves</h2>
+    <section class="section span-12">
+      <div class="section-head">
+        <h2>Auto-recovery and backup restart</h2>
+        <span class="muted" id="wdSummary">Checking watchdog status</span>
+      </div>
+      <div class="recovery-grid" id="watchdogGrid"></div>
+      <div class="backoff-list" id="backoffBox" style="display:none;"></div>
+    </section>
+
+    <section class="section span-12">
+      <div class="section-head">
+        <h2>Recent waves</h2>
         <span class="muted" id="waveCount">0 recorded</span>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Wave</th><th>Timestamp</th><th>Provider</th><th>Mode</th>
-              <th>Outcome</th><th>Progress</th><th>Duration</th><th>HEAD</th>
+              <th>Wave</th>
+              <th>Timestamp</th>
+              <th>Provider</th>
+              <th>Mode</th>
+              <th>Outcome</th>
+              <th>Progress</th>
+              <th>Duration</th>
+              <th>Commit</th>
             </tr>
           </thead>
           <tbody id="wavesBody">
@@ -782,78 +865,194 @@ DASHBOARD_HTML = """<!doctype html>
           </tbody>
         </table>
       </div>
-    </div>
+    </section>
 
-    <!-- Split: Live State Files -->
-    <div class="panel span-6" style="animation-delay:0.20s">
-      <div class="panel-head">
-        <h2 class="panel-title">Mission State</h2>
-        <div class="tabs" id="leftTabs">
-          <button class="tab active" onclick="selectLeftTab('handoff', this)">handoff.md</button>
-          <button class="tab" onclick="selectLeftTab('ledger', this)">ledger.md</button>
+    <section class="section span-6">
+      <div class="section-head">
+        <h2>Message board and notes</h2>
+        <div class="segmented" id="leftTabs">
+          <button class="active" onclick="selectLeftTab('message_board', this)">Message board</button>
+          <button onclick="selectLeftTab('handoff', this)">Handoff</button>
+          <button onclick="selectLeftTab('ledger', this)">Ledger</button>
         </div>
       </div>
-      <pre id="leftPre">(loading)</pre>
-    </div>
+      <div class="doc-viewer" id="leftDoc"></div>
+    </section>
 
-    <div class="panel cyan-top span-6" style="animation-delay:0.24s">
-      <div class="panel-head">
-        <h2 class="panel-title">Comms &amp; Supervisor</h2>
-        <div class="tabs" id="rightTabs">
-          <button class="tab active" onclick="selectRightTab('supervisor_log', this)">supervisor.log</button>
-          <button class="tab" onclick="selectRightTab('message_board', this)">message-board.md</button>
-        </div>
+    <section class="section span-6">
+      <div class="section-head">
+        <h2>Supervisor log</h2>
+        <span class="muted" id="syncStamp">Waiting for sync</span>
       </div>
-      <pre id="rightPre">(loading)</pre>
-    </div>
-  </section>
+      <pre class="log-viewer" id="logPre">(no supervisor.log yet)</pre>
+    </section>
+  </main>
 </div>
 
 <script>
 let LAST_DATA = null;
-let LEFT_TAB = 'handoff';
-let RIGHT_TAB = 'supervisor_log';
+let LEFT_TAB = 'message_board';
+
+function setTheme(mode) {
+  document.documentElement.setAttribute('data-theme', mode);
+  try { localStorage.setItem('orch_theme', mode); } catch (_) {}
+  ['auto', 'light', 'dark'].forEach(m => {
+    const el = document.getElementById('theme-' + m);
+    if (el) el.classList.toggle('active', m === mode);
+  });
+}
+(function initTheme() {
+  let saved = 'auto';
+  try { saved = localStorage.getItem('orch_theme') || 'auto'; } catch (_) {}
+  if (!['auto', 'light', 'dark'].includes(saved)) saved = 'auto';
+  setTheme(saved);
+})();
 
 function esc(str) {
   return String(str ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 }
+
+function fmtInline(text) {
+  let s = esc(text);
+  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<em>$2</em>');
+  return s;
+}
+
+function renderMarkdown(md) {
+  if (!md || !md.trim()) return '<p class="muted">No entries yet.</p>';
+  const lines = md.replace(/\r\n/g, '\n').split('\n');
+  let html = '';
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    if (/^```/.test(line.trim())) {
+      const codeLines = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i].trim())) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      i++;
+      html += `<pre><code>${esc(codeLines.join('\n'))}</code></pre>`;
+      continue;
+    }
+
+    if (!line.trim()) { i++; continue; }
+
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
+      html += '<hr />';
+      i++;
+      continue;
+    }
+
+    const hMatch = line.match(/^(#{1,4})\s+(.*)$/);
+    if (hMatch) {
+      const lvl = hMatch[1].length;
+      html += `<h${lvl}>${fmtInline(hMatch[2])}</h${lvl}>`;
+      i++;
+      continue;
+    }
+
+    if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+      const splitRow = r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      const headers = splitRow(line);
+      i += 2;
+      const bodyRows = [];
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
+        bodyRows.push(splitRow(lines[i]));
+        i++;
+      }
+      html += '<div class="table-wrap"><table><thead><tr>' +
+        headers.map(h => `<th>${fmtInline(h)}</th>`).join('') +
+        '</tr></thead><tbody>' +
+        bodyRows.map(r => '<tr>' + r.map(c => `<td>${fmtInline(c)}</td>`).join('') + '</tr>').join('') +
+        '</tbody></table></div>';
+      continue;
+    }
+
+    if (/^>\s?/.test(line)) {
+      const qLines = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) {
+        qLines.push(lines[i].replace(/^>\s?/, ''));
+        i++;
+      }
+      html += `<blockquote><p>${qLines.map(fmtInline).join('<br />')}</p></blockquote>`;
+      continue;
+    }
+
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-*+]\s+/, ''));
+        i++;
+      }
+      html += '<ul>' + items.map(it => `<li>${fmtInline(it)}</li>`).join('') + '</ul>';
+      continue;
+    }
+
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
+        i++;
+      }
+      html += '<ol>' + items.map(it => `<li>${fmtInline(it)}</li>`).join('') + '</ol>';
+      continue;
+    }
+
+    const pLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(#{1,4}\s|```|>\s?|\s*[-*+]\s+|\s*\d+\.\s+|(-{3,}|\*{3,}|_{3,})$)/.test(lines[i])
+    ) {
+      pLines.push(lines[i]);
+      i++;
+    }
+    html += `<p>${pLines.map(fmtInline).join('<br />')}</p>`;
+  }
+
+  return html;
+}
+
 function fmtDuration(sec) {
   if (sec === null || sec === undefined) return 'n/a';
   const sign = sec < 0 ? '-' : '';
   sec = Math.abs(sec);
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  return sign + String(h).padStart(2,'0') + 'h ' + String(m).padStart(2,'0') + 'm ' + String(s).padStart(2,'0') + 's';
+  return sign + String(h).padStart(2, '0') + 'h ' + String(m).padStart(2, '0') + 'm ' + String(s).padStart(2, '0') + 's';
 }
-function tierClass(pct) { return pct <= 15 ? 'low' : pct <= 40 ? 'mid' : 'high'; }
+function tierClass(pct) { return pct <= 15 ? 'err' : pct <= 40 ? 'warn' : 'ok'; }
+
 function renderMeter(label, pct, detail) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   const cls = tierClass(clamped);
   return `
-    <div class="quota-row">
-      <div class="quota-head">
+    <div class="quota-item">
+      <div class="quota-line">
         <span>${esc(label)}</span>
-        <span class="quota-pct ${cls}">${clamped}% <span class="muted">${detail ? '· ' + esc(detail) : ''}</span></span>
+        <span class="quota-val ${cls}">${clamped}%${detail ? ' (' + esc(detail) + ')' : ''}</span>
       </div>
-      <div class="meter"><div class="meter-fill ${cls}" style="width:${clamped}%"></div></div>
+      <div class="track"><div class="fill ${cls}" style="width:${clamped}%"></div></div>
     </div>`;
 }
 
 function selectLeftTab(key, btn) {
   LEFT_TAB = key;
-  document.querySelectorAll('#leftTabs .tab').forEach(b => b.classList.remove('active'));
+  document.querySelectorAll('#leftTabs button').forEach(b => b.classList.remove('active'));
   btn.classList.add('active');
   renderDocs();
 }
-function selectRightTab(key, btn) {
-  RIGHT_TAB = key;
-  document.querySelectorAll('#rightTabs .tab').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  renderDocs();
-}
+
 function renderDocs() {
   if (!LAST_DATA) return;
-  document.getElementById('leftPre').textContent = LAST_DATA[LEFT_TAB] || '(empty)';
-  document.getElementById('rightPre').textContent = LAST_DATA[RIGHT_TAB] || '(empty)';
+  document.getElementById('leftDoc').innerHTML = renderMarkdown(LAST_DATA[LEFT_TAB] || '');
+  document.getElementById('logPre').textContent = LAST_DATA.supervisor_log || '(no supervisor.log yet)';
 }
 
 async function fetchState() {
@@ -863,80 +1062,113 @@ async function fetchState() {
 
   document.getElementById('title').textContent = d.run_id;
   document.getElementById('subtitle').textContent = d.run_dir;
-  document.getElementById('clockStamp').textContent = 'SYNC ' + d.now;
+  document.getElementById('syncStamp').textContent = 'Synced ' + d.now;
 
   const tsLink = document.getElementById('tsLink');
   if (d.tailscale_url) {
     tsLink.href = d.tailscale_url;
-    tsLink.textContent = 'TAILSCALE · ' + d.tailscale_url.replace(/^https?:\\/\\//, '');
-    tsLink.style.display = 'inline-flex';
+    tsLink.textContent = 'Tailscale: ' + d.tailscale_url.replace(/^https?:\\/\\//, '');
+    tsLink.style.display = 'inline';
   } else {
     tsLink.style.display = 'none';
   }
 
   const st = d.status.state || (d.complete ? 'complete' : 'interactive');
-  const mood = (st === 'complete' || st === 'running_wave' || st === 'running') ? 'ok' : (st === 'circuit_open' ? 'err' : 'warn');
-  const badge = document.getElementById('stateBadge');
-  badge.textContent = st.replace(/_/g, ' ');
-  badge.className = 'status-chip ' + mood;
-  document.getElementById('beacon').className = 'beacon ' + (mood === 'ok' ? '' : mood);
+  document.getElementById('runStateLabel').textContent = 'State: ' + st.replace(/_/g, ' ');
 
-  // Cutoff hero
   const c = d.cutoff;
   const cdEl = document.getElementById('countdownVal');
   if (c.exists) {
     cdEl.textContent = fmtDuration(c.remaining_seconds);
-    cdEl.className = 'countdown-val' + ((c.remaining_seconds ?? 0) <= 0 ? ' expired' : '');
+    cdEl.className = 'countdown-num' + ((c.remaining_seconds ?? 0) <= 0 ? ' expired' : '');
     document.getElementById('cutoffTarget').textContent = c.cutoff;
   } else {
-    cdEl.textContent = 'UNSET';
-    cdEl.className = 'countdown-val';
-    document.getElementById('cutoffTarget').textContent = 'Set end time below';
+    cdEl.textContent = 'Not set';
+    cdEl.className = 'countdown-num';
+    document.getElementById('cutoffTarget').textContent = 'Set an end time below';
   }
 
-  const kvs = [
-    ['Active Provider', d.status.provider ? `${d.status.provider} (${d.status.mode || 'build'})` : 'Idle'],
-    ['Next Quota Poll', d.status.sleep_s ? 'in ~' + fmtDuration(d.status.sleep_s) : 'On schedule'],
-    ['No-Progress Streak', String(d.status.no_progress_streak ?? 0)],
-    ['Git HEAD', d.status.head || 'n/a'],
+  const strip = [
+    ['Active provider', d.status.provider ? `${d.status.provider} (${d.status.mode || 'build'})` : 'Idle'],
+    ['Next quota poll', d.status.sleep_s ? 'in ' + fmtDuration(d.status.sleep_s) : 'On schedule'],
+    ['No-progress streak', String(d.status.no_progress_streak ?? 0)],
+    ['Current commit', d.status.head || 'n/a'],
   ];
-  document.getElementById('kvGrid').innerHTML = kvs.map(([k, v]) => `
-    <div class="kv"><div class="kv-label">${esc(k)}</div><div class="kv-value">${esc(v)}</div></div>
+  document.getElementById('metaStrip').innerHTML = strip.map(([k, v]) => `
+    <div><div class="meta-label">${esc(k)}</div><div class="meta-val ${k === 'Current commit' ? 'mono' : ''}">${esc(v)}</div></div>
   `).join('');
 
   document.getElementById('resumeNowBtn').style.display = (st === 'waiting_for_sol_80' && !d.resume_now) ? 'inline-block' : 'none';
 
-  // Usage meters
-  document.getElementById('usageMeta').textContent = d.usage.updated_at ? 'Updated ' + d.usage.updated_at : 'Polling…';
+  document.getElementById('usageMeta').textContent = d.usage.updated_at ? 'Updated ' + d.usage.updated_at : 'Polling';
   let uHtml = '';
   const agy = d.usage.antigravity || {};
   if (agy.status === 'ok' && Array.isArray(agy.groups)) {
     for (const g of agy.groups) {
       for (const b of (g.buckets || [])) {
         const pct = (b.remaining_fraction ?? 0) * 100;
-        uHtml += renderMeter(`Antigravity · ${g.name || 'pool'} (${b.window || b.label || 'bucket'})`, pct, b.reset_time ? 'resets ' + b.reset_time : '');
+        uHtml += renderMeter(`Antigravity ${g.name || 'pool'} (${b.window || b.label || 'bucket'})`, pct, b.reset_time ? 'resets ' + b.reset_time : '');
       }
     }
   } else {
-    uHtml += `<div class="muted" style="margin-bottom:8px;">Antigravity: ${esc(agy.status || 'n/a')} ${agy.reason ? '(' + esc(agy.reason) + ')' : ''}</div>`;
+    uHtml += `<p class="muted">Antigravity: ${esc(agy.status || 'n/a')}${agy.reason ? ' (' + esc(agy.reason) + ')' : ''}</p>`;
   }
   const ou = d.usage.openusage || {};
   if (ou.status === 'ok' && Array.isArray(ou.snapshots)) {
     for (const s of ou.snapshots) {
       const m = s.metrics || {};
       if (m.rate_limit_primary && m.rate_limit_primary.remaining !== undefined) {
-        uHtml += renderMeter(`${s.provider_id} · 5h window`, m.rate_limit_primary.remaining, m.rate_limit_primary.reset_at || '');
+        uHtml += renderMeter(`${s.provider_id} 5h window`, m.rate_limit_primary.remaining, m.rate_limit_primary.reset_at || '');
       }
       if (m.rate_limit_secondary && m.rate_limit_secondary.remaining !== undefined) {
-        uHtml += renderMeter(`${s.provider_id} · 7d window`, m.rate_limit_secondary.remaining, m.rate_limit_secondary.reset_at || '');
+        uHtml += renderMeter(`${s.provider_id} 7d window`, m.rate_limit_secondary.remaining, m.rate_limit_secondary.reset_at || '');
       }
     }
   } else {
-    uHtml += `<div class="muted">OpenUsage: ${esc(ou.status || 'n/a')} ${ou.reason ? '(' + esc(ou.reason) + ')' : ''}</div>`;
+    uHtml += `<p class="muted">OpenUsage: ${esc(ou.status || 'n/a')}${ou.reason ? ' (' + esc(ou.reason) + ')' : ''}</p>`;
   }
-  document.getElementById('usageBox').innerHTML = uHtml || '<div class="muted">No quota telemetry yet.</div>';
+  document.getElementById('usageBox').innerHTML = uHtml || '<p class="muted">No quota data yet.</p>';
 
-  // Waves table
+  const wd = d.watchdog || {};
+  let wdLabel = 'Backup watchdog inactive';
+  let wdClass = 'warn';
+  if (wd.armed) {
+    wdLabel = wd.state === 'restarting'
+      ? 'Supervisor dropped out; restarting at ' + (wd.next_restart_at || 'soon')
+      : 'Armed: will auto-restart run.py if models or supervisor stop before cutoff';
+    wdClass = wd.state === 'restarting' ? 'warn' : 'ok';
+  } else if (wd.state === 'stopped_complete' || wd.state === 'stopped_cutoff') {
+    wdLabel = 'Finished cleanly (' + wd.state.replace(/_/g, ' ') + ')';
+    wdClass = 'ok';
+  } else if (wd.script_present) {
+    wdLabel = 'Watchdog script ready (launch watchdog.py instead of run.py to enable auto-restart)';
+  }
+  document.getElementById('wdSummary').textContent = wdLabel;
+
+  const wdItems = [
+    ['Watchdog status', wd.armed ? 'Armed and monitoring' : (wd.state || 'Inactive'), wdClass],
+    ['Supervisor process', wd.supervisor_alive ? 'Running' : 'Not running', wd.supervisor_alive ? 'ok' : 'warn'],
+    ['Auto-restarts', String(wd.restarts ?? 0), (wd.restarts ?? 0) > 0 ? 'warn' : 'ok'],
+    ['Next recovery', wd.next_restart_at || (wd.last_restart_at ? 'Last: ' + wd.last_restart_at : 'Standby'), ''],
+  ];
+  document.getElementById('watchdogGrid').innerHTML = wdItems.map(([k, v, cls]) => `
+    <div>
+      <div class="meta-label">${esc(k)}</div>
+      <div class="meta-val state-text ${cls}">${esc(v)}</div>
+    </div>
+  `).join('');
+
+  const backoffs = wd.retry_until || {};
+  const backoffKeys = Object.keys(backoffs);
+  const backoffBox = document.getElementById('backoffBox');
+  if (backoffKeys.length) {
+    backoffBox.style.display = 'block';
+    backoffBox.innerHTML = 'Model backoff timers (will automatically retry): ' +
+      backoffKeys.map(k => `<strong>${esc(k)}</strong> retries at ${esc(backoffs[k])}`).join(', ');
+  } else {
+    backoffBox.style.display = 'none';
+  }
+
   const tbody = document.getElementById('wavesBody');
   const metrics = d.metrics || [];
   document.getElementById('waveCount').textContent = metrics.length + ' recorded';
@@ -947,10 +1179,10 @@ async function fetchState() {
         <td>${esc(w.ts)}</td>
         <td>${esc(w.provider)}</td>
         <td>${esc(w.mode)}</td>
-        <td><span class="pill ${w.success ? 'ok' : 'err'}">${w.success ? 'OK' : 'FAIL'}</span></td>
-        <td><span class="pill ${w.progress ? 'ok' : 'dim'}">${w.progress ? 'YES' : 'NO'}</span></td>
+        <td><span class="cell-status ${w.success ? 'ok' : 'err'}">${w.success ? 'OK' : 'Failed'}</span></td>
+        <td><span class="cell-status ${w.progress ? 'ok' : 'neutral'}">${w.progress ? 'Yes' : 'No'}</span></td>
         <td>${esc(w.duration_s)}s</td>
-        <td><code>${esc(w.head || '')}</code></td>
+        <td class="mono">${esc(w.head || '')}</td>
       </tr>`).join('');
   } else {
     tbody.innerHTML = '<tr><td colspan="8" class="muted">No waves recorded yet.</td></tr>';
@@ -966,7 +1198,7 @@ async function bumpCutoff(mins) {
     body: JSON.stringify({ delta_minutes: mins }),
   });
   const d = await res.json();
-  document.getElementById('cutoffMsg').textContent = d.cutoff ? 'Cutoff shifted -> ' + d.cutoff : (d.error || 'Failed');
+  document.getElementById('cutoffMsg').textContent = d.cutoff ? 'Updated cutoff to ' + d.cutoff : (d.error || 'Failed');
   fetchState();
 }
 async function setExactCutoff() {
@@ -978,16 +1210,16 @@ async function setExactCutoff() {
     body: JSON.stringify({ cutoff: val }),
   });
   const d = await res.json();
-  document.getElementById('cutoffMsg').textContent = d.cutoff ? 'Cutoff locked -> ' + d.cutoff : (d.error || 'Failed');
+  document.getElementById('cutoffMsg').textContent = d.cutoff ? 'Locked cutoff to ' + d.cutoff : (d.error || 'Failed');
   fetchState();
 }
 async function triggerResumeNow() {
   await fetch('/api/resume-now', { method: 'POST' });
-  document.getElementById('cutoffMsg').textContent = 'Signaled resume-now — supervisor will hand off shortly.';
+  document.getElementById('cutoffMsg').textContent = 'Signaled immediate handoff.';
   fetchState();
 }
 async function refreshUsage() {
-  document.getElementById('usageMeta').textContent = 'Polling…';
+  document.getElementById('usageMeta').textContent = 'Polling';
   await fetch('/api/refresh-usage', { method: 'POST' });
   fetchState();
 }
@@ -1072,7 +1304,6 @@ def pick_port(host: str, preferred: int) -> int:
 
 
 def find_tailscale() -> str | None:
-    """Locate the Tailscale CLI on PATH or the macOS Tailscale app bundle."""
     found = shutil.which("tailscale")
     if found:
         return found
@@ -1082,8 +1313,22 @@ def find_tailscale() -> str | None:
     return None
 
 
+def find_rex() -> str | None:
+    found = shutil.which("rex")
+    if found:
+        return found
+    candidates = [
+        Path.home() / "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
+        Path("/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"),
+        Path("/Applications/Rex Beta.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"),
+    ]
+    for p in candidates:
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    return None
+
+
 def start_tailscale_serve(port: int, mode: str) -> tuple[str | None, str | None]:
-    """Start private Tailscale Serve HTTPS proxy on <port> -> http://127.0.0.1:<port>."""
     if mode == "off":
         return None, None
     ts_bin = find_tailscale()
@@ -1106,9 +1351,10 @@ def start_tailscale_serve(port: int, mode: str) -> tuple[str | None, str | None]
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
         return None, None
 
+    local_target = "http://" + "127.0.0.1" + f":{port}"
     try:
         subprocess.run(
-            [ts_bin, "serve", "--bg", "--yes", f"--https={port}", f"http://127.0.0.1:{port}"],
+            [ts_bin, "serve", "--bg", "--yes", f"--https={port}", local_target],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
             check=True, timeout=10
         )
@@ -1125,7 +1371,6 @@ def start_tailscale_serve(port: int, mode: str) -> tuple[str | None, str | None]
 
 
 def stop_tailscale_serve(ts_bin: str | None, port: int) -> None:
-    """Cleanly tear down the Tailscale Serve route on exit."""
     if not ts_bin:
         return
     try:
@@ -1148,6 +1393,7 @@ def main() -> None:
     parser.add_argument("--poll-seconds", type=int, default=60)
     parser.add_argument("--watch-seconds", type=int, default=5)
     parser.add_argument("--tailscale", choices=("auto", "on", "off"), default="auto")
+    parser.add_argument("--rex-forward", choices=("auto", "on", "off"), default="auto")
     parser.add_argument("--quiet", action="store_true", help="Suppress periodic CLI telemetry logs")
     parser.add_argument("--log-http", action="store_true", help="Also log every HTTP request including /api/state")
     args = parser.parse_args()
@@ -1161,6 +1407,7 @@ def main() -> None:
 
     server = ThreadingHTTPServer((args.host, port), make_handler(run_dir))
     local_url = f"http://{args.host}:{port}"
+    localhost_url = "http://" + "localhost" + f":{port}"
 
     ts_url, ts_bin = (None, None)
     if args.host in ("127.0.0.1", "localhost"):
@@ -1168,15 +1415,21 @@ def main() -> None:
         if ts_bin:
             atexit.register(stop_tailscale_serve, ts_bin, port)
 
+    rex_cmd: str | None = None
+    if args.rex_forward != "off" and (args.rex_forward == "on" or find_rex() is not None or os.environ.get("REX_SESSION")):
+        rex_cmd = f"rex forward open {localhost_url}"
+
     SERVER_META["local_url"] = local_url
+    SERVER_META["localhost_url"] = localhost_url
     SERVER_META["tailscale_url"] = ts_url
+    SERVER_META["rex_forward_cmd"] = rex_cmd
 
     def handle_sigterm(_signum, _frame):
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, handle_sigterm)
 
-    url_lines = [local_url]
+    url_lines = [localhost_url, local_url]
     if ts_url:
         url_lines.append(ts_url)
     (run_dir / "progress-url.txt").write_text("\n".join(url_lines) + "\n")
@@ -1188,15 +1441,17 @@ def main() -> None:
     )
 
     print("=== Orchestrator Progress Server ===", flush=True)
-    print(f"Run ID    : {run_dir.name}", flush=True)
-    print(f"Run Dir   : {run_dir}", flush=True)
-    print(f"Local URL : {local_url}", flush=True)
+    print(f"Run ID      : {run_dir.name}", flush=True)
+    print(f"Run Dir     : {run_dir}", flush=True)
+    print(f"Local URL   : {localhost_url} ({local_url})", flush=True)
+    if rex_cmd:
+        print(f"Rex Forward : {rex_cmd}", flush=True)
     if ts_url:
-        print(f"Tailscale : {ts_url} (private tailnet HTTPS)", flush=True)
+        print(f"Tailscale   : {ts_url} (private tailnet HTTPS)", flush=True)
     else:
-        print(f"Tailscale : inactive (mode={args.tailscale})", flush=True)
-    print(f"Cutoff    : {cutoff_str}", flush=True)
-    print(f"Polling   : quotas every {args.poll_seconds}s | state/waves every {args.watch_seconds}s", flush=True)
+        print(f"Tailscale   : inactive (mode={args.tailscale})", flush=True)
+    print(f"Cutoff      : {cutoff_str}", flush=True)
+    print(f"Polling     : quotas every {args.poll_seconds}s | state/watchdog every {args.watch_seconds}s", flush=True)
     print("Press Ctrl+C to stop.\n", flush=True)
 
     threading.Thread(target=usage_poller_loop, args=(args.poll_seconds,), daemon=True).start()

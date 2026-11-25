@@ -3,3 +3,13 @@
 .external-skills/
 *.log
 *.tmp
+
+# Never commit auth/token/secret files under configs/
+configs/**/auth.json
+configs/**/*auth*
+configs/**/*token*
+configs/**/*secret*
+configs/**/*credential*
+configs/**/*.key
+configs/**/.env
+configs/**/.env.*
