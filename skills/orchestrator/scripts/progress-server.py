@@ -455,12 +455,86 @@ def pick_port(host: str, preferred: int) -> int:
     return 0
 
 
+def find_tailscale() -> str | None:
+    """Locate the Tailscale CLI on PATH or the macOS Tailscale app bundle."""
+    import shutil
+    found = shutil.which("tailscale")
+    if found:
+        return found
+    mac_cli = Path("/Applications/Tailscale.app/Contents/MacOS/Tailscale")
+    if mac_cli.is_file() and os.access(mac_cli, os.X_OK):
+        return str(mac_cli)
+    return None
+
+
+def start_tailscale_serve(port: int, mode: str) -> tuple[str | None, str | None]:
+    """Start private Tailscale Serve HTTPS proxy on <port> -> http://127.0.0.1:<port>.
+
+    Returns (tailscale_https_url, tailscale_bin_used_for_cleanup).
+    """
+    if mode == "off":
+        return None, None
+    ts_bin = find_tailscale()
+    if not ts_bin:
+        if mode == "on":
+            print("Tailscale: CLI not found; serving locally only.", flush=True)
+        return None, None
+
+    try:
+        status_raw = subprocess.check_output(
+            [ts_bin, "status", "--json"],
+            stderr=subprocess.DEVNULL, text=True, timeout=5
+        )
+        status_data = json.loads(status_raw)
+        if status_data.get("BackendState") != "Running":
+            if mode == "on":
+                print("Tailscale: not connected; serving locally only.", flush=True)
+            return None, None
+        dns_name = (status_data.get("Self", {}).get("DNSName") or "").rstrip(".")
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return None, None
+
+    try:
+        subprocess.run(
+            [ts_bin, "serve", "--bg", "--yes", f"--https={port}", f"http://127.0.0.1:{port}"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+            check=True, timeout=10
+        )
+        ts_url = f"https://{dns_name}:{port}" if dns_name else f"https://<tailnet-host>:{port}"
+        return ts_url, ts_bin
+    except (OSError, subprocess.SubprocessError) as exc:
+        err_text = getattr(exc, "stderr", "") or str(exc)
+        print(
+            f"Tailscale Serve unavailable ({err_text.strip() or type(exc).__name__}); "
+            "enable HTTPS Certificates in Tailscale DNS settings, or run with --no-tailscale.",
+            flush=True
+        )
+        return None, None
+
+
+def stop_tailscale_serve(ts_bin: str | None, port: int) -> None:
+    """Cleanly tear down the Tailscale Serve route on exit."""
+    if not ts_bin:
+        return
+    try:
+        subprocess.run(
+            [ts_bin, "serve", f"--https={port}", "off"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def main() -> None:
+    import atexit
+    import signal
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--run-dir", required=True)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--poll-seconds", type=int, default=60)
+    parser.add_argument("--tailscale", choices=("auto", "on", "off"), default="auto")
     args = parser.parse_args()
 
     run_dir = Path(args.run_dir).resolve()
@@ -468,15 +542,32 @@ def main() -> None:
     port = pick_port(args.host, args.port)
 
     server = ThreadingHTTPServer((args.host, port), make_handler(run_dir))
-    url = f"http://{args.host}:{port}"
-    (run_dir / "progress-url.txt").write_text(url + "\n")
+    local_url = f"http://{args.host}:{port}"
+
+    ts_url, ts_bin = (None, None)
+    if args.host in ("127.0.0.1", "localhost"):
+        ts_url, ts_bin = start_tailscale_serve(port, args.tailscale)
+        if ts_bin:
+            atexit.register(stop_tailscale_serve, ts_bin, port)
+
+    def handle_sigterm(_signum, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, handle_sigterm)
+
+    url_lines = [local_url]
+    if ts_url:
+        url_lines.append(ts_url)
+    (run_dir / "progress-url.txt").write_text("\n".join(url_lines) + "\n")
 
     threading.Thread(target=usage_poller_loop, args=(args.poll_seconds,), daemon=True).start()
 
-    print(f"=== Orchestrator Progress Server ===", flush=True)
-    print(f"Run Dir : {run_dir}", flush=True)
-    print(f"URL     : {url}", flush=True)
-    print("Features: live usage limits, activation timers, progress report, live cutoff editor", flush=True)
+    print("=== Orchestrator Progress Server ===", flush=True)
+    print(f"Run Dir   : {run_dir}", flush=True)
+    print(f"Local URL : {local_url}", flush=True)
+    if ts_url:
+        print(f"Tailscale : {ts_url} (private tailnet HTTPS)", flush=True)
+    print("Features  : live usage limits, activation timers, progress report, live cutoff editor", flush=True)
     print("Press Ctrl+C to stop.", flush=True)
 
     try:
@@ -485,6 +576,7 @@ def main() -> None:
         print("\nProgress server stopped.", flush=True)
     finally:
         server.server_close()
+        stop_tailscale_serve(ts_bin, port)
 
 
 if __name__ == "__main__":

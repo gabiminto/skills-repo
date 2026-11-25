@@ -2,23 +2,27 @@
 set -euo pipefail
 
 # Launch the Progress Update Server in a dedicated Rex pane (when inside Rex),
-# or in the background if Rex is unavailable.
+# or in the background if Rex is unavailable. Auto-exposes privately over
+# Tailscale Serve (HTTPS) when Tailscale is connected.
 #
 # Usage:
-#   bash scripts/start-progress-server.sh --run-dir .opencode-orch/<run-id> [--port 8765] [--no-rex]
+#   bash scripts/start-progress-server.sh --run-dir .opencode-orch/<run-id> [--port 8765] [--no-rex] [--no-tailscale]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUN_DIR=""
 PORT="8765"
 USE_REX="auto"
+TAILSCALE_MODE="auto"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --run-dir) RUN_DIR="$2"; shift 2 ;;
-    --port)    PORT="$2"; shift 2 ;;
-    --rex)     USE_REX="true"; shift ;;
-    --no-rex)  USE_REX="false"; shift ;;
-    *)         echo "Unknown argument: $1" >&2; exit 2 ;;
+    --run-dir)      RUN_DIR="$2"; shift 2 ;;
+    --port)         PORT="$2"; shift 2 ;;
+    --rex)          USE_REX="true"; shift ;;
+    --no-rex)       USE_REX="false"; shift ;;
+    --tailscale)    TAILSCALE_MODE="on"; shift ;;
+    --no-tailscale) TAILSCALE_MODE="off"; shift ;;
+    *)              echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
@@ -70,9 +74,9 @@ if [[ "$SHOULD_USE_REX" == "true" ]]; then
     REX_ARGS+=(-s "$REX_SESSION")
   fi
   REX_ARGS+=(--label "Progress Server: ${RUN_ID}" --focus=false -c "$RUN_DIR_ABS" --keep-open --)
-  "$REX_BIN" "${REX_ARGS[@]}" python3 "$SERVER_PY" --run-dir "$RUN_DIR_ABS" --port "$PORT"
+  "$REX_BIN" "${REX_ARGS[@]}" python3 "$SERVER_PY" --run-dir "$RUN_DIR_ABS" --port "$PORT" --tailscale "$TAILSCALE_MODE"
 else
-  nohup python3 "$SERVER_PY" --run-dir "$RUN_DIR_ABS" --port "$PORT" > "${RUN_DIR_ABS}/progress-server.log" 2>&1 &
+  nohup python3 "$SERVER_PY" --run-dir "$RUN_DIR_ABS" --port "$PORT" --tailscale "$TAILSCALE_MODE" > "${RUN_DIR_ABS}/progress-server.log" 2>&1 &
 fi
 
 # Wait briefly for progress-url.txt to appear
