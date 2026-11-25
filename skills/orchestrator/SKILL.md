@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: Lean hybrid multi-agent orchestrator for OpenCode and Antigravity. Plans multi-step tasks, checks live usage limits via openusage, routes work by intent category across specialized subagents (GPT-6.2 Sol, GPT-6.2 Astra, Claude Sonnet 5.5, and Gemini 4 Hydrogen) using briefs, a ledger, and a shared message board, enforces clean-context review and evidence discipline, and winds down cleanly with a handoff file before hitting quota limits.
+description: Lean hybrid multi-agent orchestrator for OpenCode and Antigravity. Plans multi-step tasks, checks live usage limits via openusage and agy, routes work by intent category across specialized subagents (GPT-6.2 Sol, GPT-6.2 Astra, Claude Sonnet 5.5, and Gemini 4 Hydrogen) in visible Rex panes, launches a live Progress Update Server pane, enforces clean-context review and evidence discipline, and winds down cleanly with a handoff file before hitting quota limits.
 disable-model-invocation: true
 metadata:
   opencode/autoinvoke: false
@@ -14,6 +14,7 @@ Coordinate complex, multi-step coding work from a single lead session (typically
 
 - **Plan first, then execute.** Present a concise plan with task categories and wait for user approval before dispatching workers or editing code.
 - **Keep the lead lean.** Hand requirements, diffs, and reports through files in `.opencode-orch/<run-id>/` and cap worker chat replies at ~30 lines.
+- **Show agents in Rex panes.** When running inside Rex (`REX_SESSION` set), launch GPT/Anthropic workers in labeled OpenCode Rex panes (`scripts/run-opencode.sh`), Google Gemini workers in labeled Antigravity CLI Rex panes (`scripts/run-agy.sh`), and a live Progress Update Server pane (`scripts/start-progress-server.sh`).
 - **Hybrid dispatch with strict boundaries.** Run 2-3 genuinely disjoint modules in parallel; serialize shared contracts, glue files, and dependent steps.
 - **Verify, never trust self-reports.** Require honest evidence tags (`direct`, `proxy`, `local`, `blocked`) and check real `git status` and command output yourself.
 - **Never leave broken code.** You may use up to the full 5-hour usage window, provided you reserve enough headroom to finish in-flight tasks, verify tests/builds, commit clean state, and write `handoff.md`.
@@ -30,6 +31,7 @@ Every orchestration run gets an isolated scratch directory created by `scripts/i
 ├── message-board.md   # Shared append-only notes, interface contracts, and blockers
 ├── briefs/            # Self-contained per-task briefs (task-01.md, ...)
 ├── reports/           # Per-task worker reports (task-01-report.md, ...)
+├── progress-url.txt   # Local URL of the live Progress Update Server
 └── handoff.md         # Written during wind-down if work remains unfinished
 ```
 
@@ -51,20 +53,21 @@ Ensure `.opencode-orch/` is git-ignored (or excluded from commits) unless the us
 5. Present a concise plan to the user containing:
    - Numbered tasks, dependencies, and which tasks run in parallel vs. sequentially (noting any shared contracts serialized first).
    - Assigned category and resolved subagent/model for each task, plus any Design-First Gate tasks.
-   - Current usage snapshot (if `openusage` returned data) and fallback plan.
+   - Current usage snapshot (if `openusage` / `agy` returned data) and fallback plan.
 6. **Wait for user approval** before initializing execution or spawning workers.
 
-### Step 2: Initialize the Run Workspace
+### Step 2: Initialize the Run Workspace & Progress Server Pane
 
-After approval, initialize the run directory:
+After approval, initialize the run directory and launch the live **Progress Update Server** in its own Rex pane (displays usage limits, activation timers, ledger/handoff/message-board progress, and live cutoff adjustment controls):
 
 ```bash
-bash scripts/init-workspace.sh "<short-slug>"
+RUN_DIR="$(bash scripts/init-workspace.sh "<short-slug>")"
+bash scripts/start-progress-server.sh --run-dir "$RUN_DIR"
 ```
 
-Read `references/templates.md` for the exact formats of `ledger.md`, `message-board.md`, task briefs, wave updates, and decision briefs. Populate `ledger.md` with the approved task list and current git base SHA (`git rev-parse --short HEAD`).
+Read `references/templates.md` for the exact formats of `ledger.md`, `message-board.md`, task briefs, wave updates, and decision briefs. Populate `ledger.md` with the approved task list and current git base SHA (`git rev-parse --short HEAD`), and share the progress server URL (`$RUN_DIR/progress-url.txt`) with the user.
 
-### Step 3: Dispatch Workers (Hybrid Loop)
+### Step 3: Dispatch Workers (Hybrid Loop in Visible Rex Panes)
 
 Apply these concurrency rules before every wave:
 
@@ -80,10 +83,12 @@ For each ready wave:
    - The **challenge-contract rule**: instruct the worker to challenge the brief and stop before editing if any path, requirement, or premise looks wrong.
    - Verification commands and required evidence level (`direct`, `proxy`, `local`, or `blocked`).
    - Paths to `message-board.md` (read first; append-only updates) and `reports/task-NN-report.md` (full report goes there; chat reply capped at ~30 lines).
-3. **Dispatch subagents (host-aware):**
+3. **Dispatch subagents in Rex panes (host-aware):**
    - Launch independent tasks in the same turn so they run concurrently; run dependent or overlapping-file tasks one writer at a time.
-   - **In OpenCode:** dispatch `orch-sol`, `orch-astra`, `orch-sonnet`, or `orch-reviewer` natively, and dispatch `orch-hydrogen` (wraps `scripts/run-agy.sh`) for Gemini 4 Hydrogen.
-   - **In Antigravity (`agy` / App):** dispatch `orch-hydrogen` or `orch-reviewer` natively, and dispatch `orch-opencode` (wraps `scripts/run-opencode.sh --agent <name>`) to delegate to `orch-sol`, `orch-astra`, `orch-sonnet`, or `orch-reviewer` in OpenCode.
+   - **Visible Rex panes (`$REX_SESSION` set):**
+     - Spawn **GPT / Anthropic agents through OpenCode** in labeled Rex panes via `bash scripts/run-opencode.sh --agent <orch-sol|orch-astra|orch-sonnet|orch-reviewer> --brief "<brief-path>" --label "OpenCode: <agent> (T<N>)"` (auto-opens a `--focus=false --keep-open --wait` Rex pane).
+     - Spawn **Google Gemini agents through Antigravity CLI (`agy`)** in labeled Rex panes via `orch-hydrogen` / `bash scripts/run-agy.sh --brief "<brief-path>" --model gemini-4-hydrogen-high --label "Antigravity: hydrogen (T<N>)"`.
+   - **Outside Rex (or with `--no-rex`):** both wrappers fall back seamlessly to direct headless execution, or use native OpenCode / Antigravity subagents (`orch-sol`, `orch-astra`, `orch-sonnet`, `orch-reviewer`, `orch-hydrogen`).
    - Keep dispatch prompts short: point to the brief, `message-board.md`, and report path instead of pasting session history.
    - Instruct workers never to spawn subagents.
 4. **Verify worker output (no blind trust):**

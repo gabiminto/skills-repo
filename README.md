@@ -1,17 +1,19 @@
 # OpenCode & Antigravity Orchestrator Skills
 
-A lean, hybrid multi-agent orchestration suite and custom subagent pack for both [OpenCode V2](https://opencode.ai/docs/skills/) and [Google Antigravity](https://antigravity.google/docs/customization-discovery/) (App + `agy` CLI).
+A lean, hybrid multi-agent orchestration suite and custom subagent pack for both [OpenCode V2](https://opencode.ai/docs/skills/) and [Google Antigravity](https://antigravity.google/docs/customization-discovery/) (App + `agy` CLI), with native **Rex terminal pane** visibility and a live **Progress Update Server**.
 
 ## Included Skills
 
 1. **`orchestrator`** (`@orchestrator` / `/orchestrator`) — Interactive plan-first multi-agent orchestration:
    - Checks live quota via `agy -p /usage` and [OpenUsage CLI](https://github.com/janekbaraniewski/openusage) (`--source daemon`).
    - Routes tasks by **intent category** (`quick`, `visual-engineering`, `standard`, `deep`, `review`) with automatic quota fallback chains across **GPT-6.2 Sol**, **GPT-6.2 Astra**, **Claude Sonnet 5.5**, and **Gemini 4 Hydrogen**.
+   - Opens visible, labeled **Rex panes** for each spawned agent (**OpenCode** for GPT/Anthropic agents, **Antigravity CLI** for Google Gemini agents) plus a dedicated **Progress Update Server** Rex pane.
    - Coordinates 2-3 disjoint parallel workers via self-contained **briefs**, a compaction-safe **ledger**, and an append-only **message board**, with clean-context review, reviewer-only closure, and clean wind-down to `handoff.md`.
 2. **`bounce-orchestration`** (`@bounce-orchestration` / `/bounce-orchestration`) — Unattended multi-provider bounce loop:
    - Always confirms an explicit **end time (`cutoff`)** and scope before launching.
-   - Generates a locked Python supervisor (`run.py`) that alternates bounded waves between **Gemini 4 Hydrogen** (`agy`) and **GPT-6.2 Sol** (`opencode run`) based on live quota until the hard cutoff, sharing the same `.opencode-orch/<run-id>/` handoff, ledger, and message board.
-   - Supports `--wait-for-sol-80` to let an interactive lead work until OpenAI's 5-hour quota hits 80%, then gracefully hand off after a 10-minute grace window.
+   - Generates a locked Python supervisor (`run.py`) that alternates bounded waves in visible **Rex panes** between **Antigravity CLI (`agy`)** for Google Gemini and **OpenCode (`opencode run`)** for GPT-6.2 Sol based on live quota.
+   - Auto-launches the **Progress Update Server** Rex pane (default port `8765`) displaying live usage bars, activation timers, wave metrics, `handoff.md` / `ledger.md` / `message-board.md`, and live buttons/date-picker to adjust the bounce end time without restarting the supervisor.
+   - Includes a no-progress `HALF_OPEN` circuit breaker, periodic cross-provider review waves, exponential backoff, a git safety backup ref, and `--wait-for-sol-80` handoff.
 
 ## Repository Layout
 
@@ -38,8 +40,11 @@ A lean, hybrid multi-agent orchestration suite and custom subagent pack for both
     │   └── scripts/
     │       ├── check-usage.sh                   # Queries agy -p /usage + openusage export (--source daemon)
     │       ├── init-workspace.sh                # Creates .opencode-orch/<run-id>/
-    │       ├── run-agy.sh                       # Headless agy wrapper for Gemini 4 Hydrogen
-    │       └── run-opencode.sh                  # Headless opencode run wrapper for Antigravity
+    │       ├── progress-server.py               # Live web dashboard (usage, timers, progress, live cutoff editor)
+    │       ├── start-progress-server.sh         # Launches progress-server.py in a dedicated Rex pane
+    │       ├── run-in-rex.sh                    # Reusable Rex pane runner (--focus=false --keep-open --wait)
+    │       ├── run-agy.sh                       # Headless agy wrapper (auto-opens Antigravity Rex pane)
+    │       └── run-opencode.sh                  # Headless opencode run wrapper (auto-opens OpenCode Rex pane)
     └── bounce-orchestration/                    # Unattended overnight bounce loop (explicit-invoke only)
         ├── SKILL.md
         ├── references/
@@ -78,6 +83,7 @@ Both skills set `disable-model-invocation: true` and `metadata.opencode/autoinvo
 
 - **Interactive orchestration:** `@orchestrator <goal>` (OpenCode) or `/orchestrator <goal>` (Antigravity).
 - **Overnight bounce loop:** `@bounce-orchestration <goal>` (OpenCode) or `/bounce-orchestration <goal>` (Antigravity) — the agent will confirm your end time (`cutoff`) and scope before generating and launching `run.py`.
+- **Progress dashboard:** Open the URL saved in `.opencode-orch/<run-id>/progress-url.txt` (default port `8765`) to monitor usage limits, activation timers, live progress, and adjust the end time on the fly.
 - **Resume from handoff:** `@orchestrator Resume from .opencode-orch/<run-id>/handoff.md and .opencode-orch/<run-id>/ledger.md`.
 
 ## Category Routing Summary

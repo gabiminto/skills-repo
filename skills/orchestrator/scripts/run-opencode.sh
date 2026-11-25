@@ -1,48 +1,39 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Headless wrapper for OpenCode CLI (opencode run) used when orchestrating from Antigravity.
+# Headless wrapper for OpenCode CLI (opencode run) for GPT/Anthropic agents.
+# Auto-opens a visible, labeled Rex pane when running inside a Rex session
+# (REX_SESSION set), or pass --rex / --no-rex explicitly.
+#
 # Usage:
-#   bash scripts/run-opencode.sh --agent orch-sonnet --brief path/to/task-01.md [--session <id>]
+#   bash scripts/run-opencode.sh --agent orch-sol --brief path/to/task-01.md [--label "OpenCode: sol (T1)"] [--log path/to/wave.log] [--no-rex]
 #   bash scripts/run-opencode.sh --model openai/gpt-6.2-sol --prompt "Your prompt"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 AGENT=""
 MODEL=""
 BRIEF_FILE=""
 PROMPT=""
 SESSION_ID=""
+LABEL=""
+LOG_FILE=""
+REX_FLAG=""
 AUTO_APPROVE=true
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --agent)
-      AGENT="$2"
-      shift 2
-      ;;
-    --model|-m)
-      MODEL="$2"
-      shift 2
-      ;;
-    --brief)
-      BRIEF_FILE="$2"
-      shift 2
-      ;;
-    --prompt|-p)
-      PROMPT="$2"
-      shift 2
-      ;;
-    --session|-s)
-      SESSION_ID="$2"
-      shift 2
-      ;;
-    --no-auto)
-      AUTO_APPROVE=false
-      shift
-      ;;
-    *)
-      echo "Unknown argument: $1" >&2
-      exit 2
-      ;;
+    --agent)    AGENT="$2"; shift 2 ;;
+    --model|-m) MODEL="$2"; shift 2 ;;
+    --brief)    BRIEF_FILE="$2"; shift 2 ;;
+    --prompt|-p) PROMPT="$2"; shift 2 ;;
+    --session|-s) SESSION_ID="$2"; shift 2 ;;
+    --label)    LABEL="$2"; shift 2 ;;
+    --log)      LOG_FILE="$2"; shift 2 ;;
+    --rex)      REX_FLAG="--rex"; shift ;;
+    --no-rex)   REX_FLAG="--no-rex"; shift ;;
+    --no-auto)  AUTO_APPROVE=false; shift ;;
+    *)          echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
@@ -66,7 +57,12 @@ if [[ -z "$PROMPT" ]]; then
   exit 2
 fi
 
-CMD=(opencode run --format json --archived)
+if [[ -z "$LABEL" ]]; then
+  TARGET_NAME="${AGENT:-${MODEL:-opencode}}"
+  LABEL="OpenCode: ${TARGET_NAME}"
+fi
+
+CMD=(opencode run --archived)
 if [[ "$AUTO_APPROVE" == "true" ]]; then
   CMD+=(--auto)
 fi
@@ -79,7 +75,14 @@ fi
 if [[ -n "$SESSION_ID" ]]; then
   CMD+=(--session "$SESSION_ID")
 fi
-
 CMD+=("$PROMPT")
 
-"${CMD[@]}"
+REX_ARGS=(--label "$LABEL" --cwd "$PWD")
+if [[ -n "$LOG_FILE" ]]; then
+  REX_ARGS+=(--log "$LOG_FILE")
+fi
+if [[ -n "$REX_FLAG" ]]; then
+  REX_ARGS+=("$REX_FLAG")
+fi
+
+bash "${SCRIPT_DIR}/run-in-rex.sh" "${REX_ARGS[@]}" -- "${CMD[@]}"

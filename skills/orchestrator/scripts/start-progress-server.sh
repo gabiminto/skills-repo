@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Launch the Progress Update Server in a dedicated Rex pane (when inside Rex),
+# or in the background if Rex is unavailable.
+#
+# Usage:
+#   bash scripts/start-progress-server.sh --run-dir .opencode-orch/<run-id> [--port 8765] [--no-rex]
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RUN_DIR=""
+PORT="8765"
+USE_REX="auto"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --run-dir) RUN_DIR="$2"; shift 2 ;;
+    --port)    PORT="$2"; shift 2 ;;
+    --rex)     USE_REX="true"; shift ;;
+    --no-rex)  USE_REX="false"; shift ;;
+    *)         echo "Unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+if [[ -z "$RUN_DIR" ]]; then
+  echo "Error: --run-dir is required." >&2
+  exit 2
+fi
+
+mkdir -p "$RUN_DIR"
+RUN_DIR_ABS="$(cd "$RUN_DIR" && pwd)"
+RUN_ID="$(basename "$RUN_DIR_ABS")"
+SERVER_PY="${SCRIPT_DIR}/progress-server.py"
+
+find_rex() {
+  if command -v rex >/dev/null 2>&1; then
+    command -v rex
+    return 0
+  fi
+  local candidates=(
+    "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+    "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+    "/Applications/Rex Beta.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+  )
+  local c
+  for c in "${candidates[@]}"; do
+    if [[ -x "$c" ]]; then
+      printf '%s\n' "$c"
+      return 0
+    fi
+  done
+  return 1
+}
+
+REX_BIN=""
+if [[ "$USE_REX" != "false" ]]; then
+  REX_BIN="$(find_rex || true)"
+fi
+
+SHOULD_USE_REX=false
+if [[ "$USE_REX" == "true" && -n "$REX_BIN" ]]; then
+  SHOULD_USE_REX=true
+elif [[ "$USE_REX" == "auto" && -n "$REX_BIN" && -n "${REX_SESSION:-}" ]]; then
+  SHOULD_USE_REX=true
+fi
+
+if [[ "$SHOULD_USE_REX" == "true" ]]; then
+  REX_ARGS=(run)
+  if [[ -n "${REX_SESSION:-}" ]]; then
+    REX_ARGS+=(-s "$REX_SESSION")
+  fi
+  REX_ARGS+=(--label "Progress Server: ${RUN_ID}" --focus=false -c "$RUN_DIR_ABS" --keep-open --)
+  "$REX_BIN" "${REX_ARGS[@]}" python3 "$SERVER_PY" --run-dir "$RUN_DIR_ABS" --port "$PORT"
+else
+  nohup python3 "$SERVER_PY" --run-dir "$RUN_DIR_ABS" --port "$PORT" > "${RUN_DIR_ABS}/progress-server.log" 2>&1 &
+fi
+
+# Wait briefly for progress-url.txt to appear
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if [[ -f "${RUN_DIR_ABS}/progress-url.txt" ]]; then
+    cat "${RUN_DIR_ABS}/progress-url.txt"
+    exit 0
+  fi
+  sleep 0.2
+done
+
+echo "Progress server starting (check ${RUN_DIR_ABS}/progress-url.txt)"

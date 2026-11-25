@@ -2,6 +2,10 @@
 set -euo pipefail
 
 # Generate a bounce-orchestration supervisor (run.py) in a run directory.
+# Launches each wave in a visible Rex pane when running inside Rex (OpenCode
+# for GPT/Sol waves, Antigravity CLI for Google/Gemini waves), plus a dedicated
+# Rex pane for the live Progress Update Server (usage limits, activation timers,
+# progress report, and live cutoff adjustment).
 #
 # Usage:
 #   bash scripts/generate-supervisor.sh \
@@ -15,6 +19,7 @@ set -euo pipefail
 #     [--review-every 3] \
 #     [--no-progress-limit 3] \
 #     [--notify] \
+#     [--no-rex] \
 #     [--wait-for-sol-80]
 
 RUN_DIR=""
@@ -27,6 +32,7 @@ MIN_QUOTA_PCT=5
 REVIEW_EVERY=3
 NO_PROGRESS_LIMIT=3
 NOTIFY="0"
+USE_REX="auto"
 WAIT_FLAG=""
 
 while [[ $# -gt 0 ]]; do
@@ -41,6 +47,8 @@ while [[ $# -gt 0 ]]; do
     --review-every)      REVIEW_EVERY="$2"; shift 2 ;;
     --no-progress-limit) NO_PROGRESS_LIMIT="$2"; shift 2 ;;
     --notify)            NOTIFY="1"; shift ;;
+    --rex)               USE_REX="true"; shift ;;
+    --no-rex)            USE_REX="false"; shift ;;
     --wait-for-sol-80)   WAIT_FLAG="--wait-for-sol-80"; shift ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
@@ -70,10 +78,14 @@ echo "$CUTOFF" > "$RUN_DIR/cutoff"
 cat > "$RUN_DIR/run.py" << 'PYTHON_EOF'
 """Bounce orchestration supervisor: alternate between providers based on quota."""
 
+from __future__ import annotations
+
 import datetime as dt
 import fcntl
 import json
 import os
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -108,6 +120,7 @@ REVIEW_EVERY = int(os.environ.get("BOUNCE_REVIEW_EVERY", "3"))
 NO_PROGRESS_LIMIT = int(os.environ.get("BOUNCE_NO_PROGRESS_LIMIT", "3"))
 CB_COOLDOWN_SECONDS = int(os.environ.get("BOUNCE_CB_COOLDOWN_SECONDS", "1800"))
 NOTIFY_ENABLED = os.environ.get("BOUNCE_NOTIFY", "0") == "1"
+USE_REX = os.environ.get("BOUNCE_USE_REX", "auto").strip().lower()
 
 GEMINI_MODEL = os.environ.get("BOUNCE_GEMINI_MODEL", "gemini-4-hydrogen-xhigh")
 GEMINI_EFFORT = os.environ.get("BOUNCE_GEMINI_EFFORT", "").strip()
@@ -121,6 +134,34 @@ GEMINI += ["--mode", "auto", "--output-format", "stream-json", "-p"]
 SOL = ["opencode", "run", "--auto", "--archived", "--model", SOL_MODEL,
        "--format", "json", "--title", "Bounce orchestration wave"]
 os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{Path.home()}/.local/bin:{os.environ['PATH']}"
+
+
+def find_rex() -> str | None:
+    """Locate the Rex CLI on PATH or standard macOS app paths."""
+    found = shutil.which("rex")
+    if found:
+        return found
+    candidates = [
+        Path.home() / "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
+        Path("/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"),
+        Path("/Applications/Rex Beta.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"),
+    ]
+    for path in candidates:
+        if path.is_file() and os.access(path, os.X_OK):
+            return str(path)
+    return None
+
+
+def rex_enabled() -> tuple[bool, str | None]:
+    """Return (use_rex, rex_bin_path) based on BOUNCE_USE_REX and REX_SESSION."""
+    if USE_REX == "false":
+        return False, None
+    rex_bin = find_rex()
+    if not rex_bin:
+        return False, None
+    if USE_REX == "true":
+        return True, rex_bin
+    return bool(os.environ.get("REX_SESSION")), rex_bin
 
 
 def log(message: str) -> None:
@@ -188,6 +229,39 @@ def write_status(state: str, **extra) -> None:
 def append_metric(record: dict) -> None:
     with (RUN / "metrics.jsonl").open("a") as file:
         file.write(json.dumps(record) + "\n")
+
+
+def current_cutoff(fallback: float) -> float:
+    """Re-read cutoff file dynamically so live edits from the progress server take effect."""
+    try:
+        raw = (RUN / "cutoff").read_text().strip()
+        return dt.datetime.fromisoformat(raw).timestamp()
+    except (OSError, ValueError):
+        return fallback
+
+
+def start_progress_pane() -> None:
+    """Launch the Progress Update Server in its own Rex pane when available."""
+    if os.environ.get("BOUNCE_PROGRESS_SERVER", "1") == "0":
+        return
+    if (RUN / "progress-url.txt").exists():
+        return
+    candidates = [
+        Path.home() / ".config/opencode/skills/orchestrator/scripts/start-progress-server.sh",
+        Path.home() / ".gemini/config/skills/orchestrator/scripts/start-progress-server.sh",
+    ]
+    for script in candidates:
+        if script.is_file():
+            try:
+                out = subprocess.check_output(
+                    ["bash", str(script), "--run-dir", str(RUN)],
+                    cwd=ROOT, stderr=subprocess.DEVNULL, text=True, timeout=10
+                ).strip()
+                if out:
+                    log(f"Progress server pane started: {out}")
+            except (OSError, subprocess.SubprocessError):
+                log("Could not auto-start progress server pane")
+            return
 
 
 def gemini_quota():
@@ -284,8 +358,15 @@ def build_wave_prompt(deadline_time, mode: str) -> str:
     )
 
 
-def wave(name: str, command: list[str], cutoff: float, mode: str) -> tuple[bool, float, bool, str]:
-    """Run one bounded agent wave. Returns (success, duration_s, made_progress, log_name)."""
+def wave_pane_label(name: str, mode: str, wave_num: int) -> str:
+    """Human-readable Rex pane label showing CLI host + model + wave."""
+    if name == "gemini":
+        return f"Antigravity ({GEMINI_MODEL}) W{wave_num} [{mode}]"
+    return f"OpenCode ({SOL_MODEL}) W{wave_num} [{mode}]"
+
+
+def wave(name: str, command: list[str], cutoff: float, mode: str, wave_num: int) -> tuple[bool, float, bool, str]:
+    """Run one bounded agent wave (in a visible Rex pane when available)."""
     end = min(time.time() + WAVE_SECONDS, cutoff - 20)
     deadline = dt.datetime.fromtimestamp(end - 60)
     prompt = build_wave_prompt(deadline, mode)
@@ -294,25 +375,57 @@ def wave(name: str, command: list[str], cutoff: float, mode: str) -> tuple[bool,
     handoff_path = RUN / "handoff.md"
     before_handoff = handoff_path.stat().st_mtime if handoff_path.exists() else 0.0
 
-    log(f"Starting {name} ({mode}); wave deadline {dt.datetime.fromtimestamp(end):%H:%M:%S}")
+    use_rex, rex_bin = rex_enabled()
+    label = wave_pane_label(name, mode, wave_num)
     trace = RUN / f"wave-{time.time_ns()}-{name}-{mode}.log"
+    trace.touch()
+
+    log(f"Starting {name} ({mode}, rex={use_rex}); wave deadline {dt.datetime.fromtimestamp(end):%H:%M:%S}")
     started = time.monotonic()
 
-    with trace.open("xb") as output:
+    if use_rex and rex_bin:
+        inner_cmd = " ".join(shlex.quote(arg) for arg in (command + [prompt]))
+        shell_cmd = (
+            f"set -o pipefail; "
+            f"printf '=== %s ===\\n' {shlex.quote(label)}; "
+            f"{inner_cmd} 2>&1 | tee {shlex.quote(str(trace))}"
+        )
+        rex_cmd = [rex_bin, "run"]
+        session_id = os.environ.get("REX_SESSION", "").strip()
+        if session_id:
+            rex_cmd += ["-s", session_id]
+        rex_cmd += [
+            "--label", label,
+            "--focus=false",
+            "-c", str(ROOT),
+            "--keep-open",
+            "--wait",
+            "--",
+            "bash", "-lc", shell_cmd,
+        ]
         process = subprocess.Popen(
-            command + [prompt], cwd=ROOT, stdin=subprocess.DEVNULL,
-            stdout=output, stderr=subprocess.STDOUT,
+            rex_cmd, cwd=ROOT, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             start_new_session=True
         )
-        try:
-            status = process.wait(timeout=max(1, end - time.time()))
-        except subprocess.TimeoutExpired:
-            terminate(process)
-            duration = round(time.monotonic() - started, 1)
-            log(f"{name} ({mode}) timed out after {duration}s; killed. {trace.name}")
-            return False, duration, False, trace.name
-        finally:
-            terminate(process)
+    else:
+        output_file = trace.open("wb")
+        process = subprocess.Popen(
+            command + [prompt], cwd=ROOT, stdin=subprocess.DEVNULL,
+            stdout=output_file, stderr=subprocess.STDOUT,
+            start_new_session=True
+        )
+        output_file.close()
+
+    try:
+        status = process.wait(timeout=max(1, end - time.time()))
+    except subprocess.TimeoutExpired:
+        terminate(process)
+        duration = round(time.monotonic() - started, 1)
+        log(f"{name} ({mode}) timed out after {duration}s; killed. {trace.name}")
+        return False, duration, False, trace.name
+    finally:
+        terminate(process)
 
     duration = round(time.monotonic() - started, 1)
     tail = trace.read_bytes()[-32000:].lower()
@@ -333,6 +446,8 @@ def main():
     local_deadline = (RUN / "cutoff").read_text().strip()
     cutoff = dt.datetime.fromisoformat(local_deadline).timestamp()
 
+    start_progress_pane()
+
     if "--wait-for-sol-80" in sys.argv and not wait_for_sol_handoff(cutoff):
         write_status("stopped", reason="handoff_window_closed")
         return
@@ -346,18 +461,22 @@ def main():
     last_build_provider: str | None = None
     no_progress_streak = 0
 
-    log(f"Supervisor started; hard cutoff {dt.datetime.fromtimestamp(cutoff):%F %T}")
-    write_status("running", cutoff=local_deadline, waves=0)
+    use_rex, _ = rex_enabled()
+    log(f"Supervisor started (rex_panes={use_rex}); hard cutoff {dt.datetime.fromtimestamp(cutoff):%F %T}")
+    write_status("running", cutoff=local_deadline, waves=0, rex_panes=use_rex)
 
-    while time.time() < cutoff - 240 and not (RUN / "complete").exists():
-        # Decide whether this wave should be a cross-provider review pass
+    while True:
+        cutoff = current_cutoff(cutoff)
+        local_deadline = dt.datetime.fromtimestamp(cutoff).strftime("%Y-%m-%d %H:%M:%S")
+        if time.time() >= cutoff - 240 or (RUN / "complete").exists():
+            break
+
         mode = "review" if (REVIEW_EVERY > 0 and builds_since_review >= REVIEW_EVERY) else "build"
 
         routes = [
             ("gemini", gemini_quota, GEMINI),
             ("sol", sol_quota, SOL),
         ]
-        # Prefer the opposite provider family for review waves when possible
         if mode == "review" and last_build_provider == "gemini":
             routes = [routes[1], routes[0]]
 
@@ -367,12 +486,14 @@ def main():
                 continue
             if not check_quota(name, check_fn):
                 continue
+            cutoff = current_cutoff(cutoff)
             if time.time() >= cutoff - 240:
                 break
 
-            write_status("running_wave", provider=name, mode=mode, waves=wave_count)
-            success, duration, made_progress, log_name = wave(name, command, cutoff, mode)
-            wave_count += 1
+            next_wave = wave_count + 1
+            write_status("running_wave", provider=name, mode=mode, waves=wave_count, cutoff=local_deadline)
+            success, duration, made_progress, log_name = wave(name, command, cutoff, mode, next_wave)
+            wave_count = next_wave
 
             append_metric({
                 "ts": dt.datetime.now().isoformat(timespec="seconds"),
@@ -407,20 +528,22 @@ def main():
                 log(f"No git/handoff progress detected (streak={no_progress_streak}/{NO_PROGRESS_LIMIT})")
 
             if NO_PROGRESS_LIMIT > 0 and no_progress_streak >= NO_PROGRESS_LIMIT:
+                cutoff = current_cutoff(cutoff)
                 cooldown = max(0, min(CB_COOLDOWN_SECONDS, cutoff - 240 - time.time()))
                 log(f"Circuit breaker OPEN after {no_progress_streak} no-progress waves; cooling down {int(cooldown // 60)}m before HALF_OPEN retry")
-                write_status("circuit_open", waves=wave_count, no_progress_streak=no_progress_streak)
+                write_status("circuit_open", waves=wave_count, no_progress_streak=no_progress_streak, cutoff=local_deadline)
                 notify("Bounce Orchestration", f"Circuit breaker opened after {no_progress_streak} no-progress waves.")
                 if cooldown > 0:
                     time.sleep(cooldown)
-                no_progress_streak = max(0, NO_PROGRESS_LIMIT - 1)  # HALF_OPEN: 1 probe wave
+                no_progress_streak = max(0, NO_PROGRESS_LIMIT - 1)
 
             launched = True
             break
 
         if not launched:
+            cutoff = current_cutoff(cutoff)
             sleep_time = max(0, min(180, cutoff - 240 - time.time()))
-            write_status("sleeping", waves=wave_count, sleep_s=int(sleep_time))
+            write_status("sleeping", waves=wave_count, sleep_s=int(sleep_time), cutoff=local_deadline)
             if sleep_time > 0:
                 time.sleep(sleep_time)
 
@@ -437,7 +560,10 @@ def wait_for_sol_handoff(cutoff):
     handoff_flag = RUN / "handoff-requested"
     grace_seconds = 600
 
-    while time.time() < cutoff - 240:
+    while True:
+        cutoff = current_cutoff(cutoff)
+        if time.time() >= cutoff - 240:
+            break
         if (RUN / "resume-now").exists():
             log("Resuming: resume-now file detected")
             return True
@@ -489,7 +615,7 @@ if __name__ == "__main__":
             log("Supervisor stopped manually")
 PYTHON_EOF
 
-# Inject environment-based configuration
+# Inject environment-based configuration (including REX_SESSION if present)
 cat > "$RUN_DIR/.env" << EOF
 BOUNCE_PROJECT_ROOT=$PROJECT_ROOT
 BOUNCE_WAVE_SECONDS=$((WAVE_MINUTES * 60))
@@ -497,9 +623,14 @@ BOUNCE_MIN_QUOTA_PCT=$MIN_QUOTA_PCT
 BOUNCE_REVIEW_EVERY=$REVIEW_EVERY
 BOUNCE_NO_PROGRESS_LIMIT=$NO_PROGRESS_LIMIT
 BOUNCE_NOTIFY=$NOTIFY
+BOUNCE_USE_REX=$USE_REX
 BOUNCE_GEMINI_MODEL=$GEMINI_MODEL
 BOUNCE_SOL_MODEL=$SOL_MODEL
 EOF
+
+if [[ -n "${REX_SESSION:-}" ]]; then
+  echo "REX_SESSION=$REX_SESSION" >> "$RUN_DIR/.env"
+fi
 
 # Create scaffold files if they don't exist
 if [[ ! -f "$RUN_DIR/ledger.md" ]]; then
@@ -566,7 +697,7 @@ if [[ ! -f "$RUN_DIR/handoff.md" ]]; then
 EOF
 fi
 
-echo "Supervisor generated at $RUN_DIR/run.py (cutoff: $CUTOFF)"
+echo "Supervisor generated at $RUN_DIR/run.py (cutoff: $CUTOFF, rex: $USE_REX)"
 echo "Edit $RUN_DIR/handoff.md with the initial scope, then launch:"
 if [[ -n "$WAIT_FLAG" ]]; then
   echo "  python3 $RUN_DIR/run.py --wait-for-sol-80"

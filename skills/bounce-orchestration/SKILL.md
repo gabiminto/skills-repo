@@ -3,13 +3,10 @@ name: bounce-orchestration
 description: >-
   Autonomous multi-provider bounce loop that keeps an orchestrator running
   overnight (or for any set duration) by alternating between Antigravity
-  (Gemini 4 Hydrogen) and OpenCode (GPT-6.2 Sol) based on live quota
-  availability. When one provider's 5-hour window runs out, the supervisor
-  automatically switches to the other. A Python supervisor process polls
-  quotas, enforces a hard time cutoff, runs periodic cross-provider review
-  waves, guards against stuck loops with a no-progress circuit breaker, and
-  dispatches bounded waves with per-wave deadlines. Each wave reads a shared
-  handoff file so context survives provider switches without losing progress.
+  (Gemini 4 Hydrogen) and OpenCode (GPT-6.2 Sol) in visible Rex panes based
+  on live quota availability. Automatically opens a dedicated Progress Update
+  Server Rex pane showing live usage limits, activation timers, progress
+  reports, and interactive end-time (cutoff) adjustment controls.
 disable-model-invocation: true
 metadata:
   opencode/autoinvoke: false
@@ -37,12 +34,17 @@ in Antigravity) when:
 │            Python Supervisor             │
 │     (single-instance via file lock)      │
 ├──────────────────────────────────────────┤
-│  On start: create git bounce-backup ref  │
-│  Loop until cutoff:                      │
+│  On start:                               │
+│    - Open Progress Server Rex pane       │
+│      (usage, timers, live cutoff editor) │
+│    - Create git bounce-backup ref        │
+│  Loop until live cutoff (re-read dynamic)│
 │    1. Poll Gemini (agy) & Sol (openusage)│
 │    2. Every Nth build wave, schedule a   │
 │       cross-provider QA/review wave      │
-│    3. Dispatch bounded wave (24m cap)    │
+│    3. Launch wave in labeled Rex pane:   │
+│       - Antigravity CLI for Gemini waves │
+│       - OpenCode for GPT/Sol waves       │
 │    4. Log metrics.jsonl + status.json    │
 │    5. Exponential backoff on failures    │
 │       (5m -> 10m -> 20m -> 30m cap)      │
@@ -67,7 +69,8 @@ to avoid context rot) with:
 - `opencode` CLI on `PATH` (OpenCode, for Sol waves).
 - `openusage` CLI on `PATH` with daemon mode (`--source daemon`) for Sol quota
   checks without macOS Keychain popups.
-- The orchestrator skill's `scripts/check-usage.sh` for manual quota inspection.
+- Rex terminal (optional; when `REX_SESSION` is set, wave panes and the
+  Progress Update Server pane open automatically).
 
 ## Step 1: Confirm End Time and Scope
 
@@ -77,7 +80,8 @@ launching the supervisor.** Never guess or assume a default cutoff.
 Confirm three things up front:
 1. **End time (`cutoff`):** Ask when the loop should stop (for example,
    "tomorrow at 8:00 AM" or "in 6 hours") and state the resolved local
-   `YYYY-MM-DD HH:MM:SS` timestamp back to the user.
+   `YYYY-MM-DD HH:MM:SS` timestamp back to the user. (Remind the user they can
+   also adjust the end time live later in the Progress Server dashboard.)
 2. **Approved scope & guardrails:** What work is in scope, and what is
    off-limits (pushes, merges to `main`, releases, destructive resets).
 3. **Start mode & notifications:** Immediate takeover vs. `--wait-for-sol-80`,
@@ -93,7 +97,8 @@ path). The supervisor and all waves share this directory:
 .opencode-orch/<run-id>/
 ├── run.py              # The supervisor script (generated from template)
 ├── .env                # Persisted generator configuration (loaded by run.py)
-├── cutoff              # Single line: ISO datetime for hard stop
+├── cutoff              # Single line: ISO datetime for hard stop (editable live)
+├── progress-url.txt    # Local URL of the Progress Update Server dashboard
 ├── handoff.md          # Cross-provider resume state
 ├── ledger.md           # Task progress log
 ├── message-board.md    # Shared append-only coordination log
@@ -147,6 +152,16 @@ rex run -s "$REX_SESSION" --label "Bounce Supervisor" \
   python3 .opencode-orch/<run-id>/run.py
 ```
 
+When running inside Rex (`REX_SESSION` set), `run.py` automatically:
+- Opens a dedicated **Progress Server** Rex pane (`Progress Server: <run-id>`)
+  serving live usage limits, activation timers, progress reports, and interactive
+  end-time (`cutoff`) adjustment controls (`-30m`, `+30m`, `+1h`, `+2h`, or exact
+  time picker - applied live without restarting the supervisor).
+- Launches each **Google Gemini** wave in a labeled **Antigravity CLI (`agy`)**
+  Rex pane and each **GPT/Sol** wave in a labeled **OpenCode (`opencode run`)**
+  Rex pane (`--focus=false --keep-open --wait`), teeing output to `wave-*.log`.
+  Pass `--no-rex` to run headlessly without opening Rex panes.
+
 ### Option B: Launch from a Rex pane with an interactive lead
 
 If an interactive agent session is already running and should lead first:
@@ -158,11 +173,15 @@ python3 .opencode-orch/<run-id>/run.py --wait-for-sol-80
 This mode pauses the supervisor while the interactive lead works. When the
 lead's OpenAI 5-hour quota hits 80% used, the supervisor touches
 `handoff-requested`, gives the interactive lead 10 minutes to finish cleanly,
-and then takes over automatically. The lead can also trigger handoff early by
-touching a `resume-now` file.
+and then takes over automatically. You can also trigger handoff early from the
+Progress Server dashboard (**Hand Off Now**) or by touching `resume-now`.
 
-## Step 5: Monitor & Morning Check
+## Step 5: Monitor & Adjust Live
 
+- **Progress Update Server (Rex pane + browser):** open the URL in
+  `<run-dir>/progress-url.txt` (default port `8765`) for live usage bars,
+  countdown to cutoff / next activation, recent waves, `handoff.md` / `ledger.md`
+  / `message-board.md`, and live end-time adjustment.
 - **Live status snapshot**: `cat .opencode-orch/<run-id>/status.json`
 - **Per-wave metrics**: `cat .opencode-orch/<run-id>/metrics.jsonl`
 - **Supervisor log**: `tail -f .opencode-orch/<run-id>/supervisor.log`
@@ -193,8 +212,10 @@ touching a `resume-now` file.
    `5m -> 10m -> 20m -> 30m` (resets on the next successful wave).
 4. **Safety backup branch:** Forces a local `bounce-backup/<run-id>` ref at
    `HEAD` before wave 1 so an unattended run is always trivially reversible.
-5. **Graceful shutdown:** Stops dispatching 4 minutes before `cutoff`, catches
-   `SIGTERM`/`SIGINT`, and prevents duplicate supervisors with `fcntl` lock.
+5. **Dynamic cutoff & graceful shutdown:** Re-reads `cutoff` live every cycle
+   (so Progress Server edits apply immediately), stops dispatching 4 minutes
+   before `cutoff`, catches `SIGTERM`/`SIGINT`, and prevents duplicate
+   supervisors with an `fcntl` lock.
 
 ## Gotchas
 

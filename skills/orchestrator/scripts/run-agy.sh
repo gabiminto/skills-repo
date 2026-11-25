@@ -2,39 +2,37 @@
 set -euo pipefail
 
 # Headless wrapper for Google Antigravity CLI (agy) targeting Gemini 4 Hydrogen.
+# Auto-opens a visible, labeled Rex pane when running inside a Rex session
+# (REX_SESSION set), streaming live output in the pane while returning the
+# terminal JSON result to the caller.
+#
 # Usage:
-#   bash scripts/run-agy.sh --brief path/to/task-01.md [--model gemini-4-hydrogen-high] [--timeout 15m] [--conversation <id>]
+#   bash scripts/run-agy.sh --brief path/to/task-01.md [--model gemini-4-hydrogen-high] [--label "Antigravity: hydrogen (T1)"] [--timeout 15m] [--no-rex]
 #   bash scripts/run-agy.sh --prompt "Your prompt" [--model gemini-4-hydrogen-high]
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 MODEL="gemini-4-hydrogen-high"
 TIMEOUT="15m"
 BRIEF_FILE=""
 PROMPT=""
 CONVERSATION_ID=""
+LABEL=""
+LOG_FILE=""
+REX_FLAG=""
 EXTRA_FLAGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --model)
-      MODEL="$2"
-      shift 2
-      ;;
-    --timeout)
-      TIMEOUT="$2"
-      shift 2
-      ;;
-    --brief)
-      BRIEF_FILE="$2"
-      shift 2
-      ;;
-    --prompt|-p)
-      PROMPT="$2"
-      shift 2
-      ;;
-    --conversation)
-      CONVERSATION_ID="$2"
-      shift 2
-      ;;
+    --model)        MODEL="$2"; shift 2 ;;
+    --timeout)      TIMEOUT="$2"; shift 2 ;;
+    --brief)        BRIEF_FILE="$2"; shift 2 ;;
+    --prompt|-p)    PROMPT="$2"; shift 2 ;;
+    --conversation) CONVERSATION_ID="$2"; shift 2 ;;
+    --label)        LABEL="$2"; shift 2 ;;
+    --log)          LOG_FILE="$2"; shift 2 ;;
+    --rex)          REX_FLAG="--rex"; shift ;;
+    --no-rex)       REX_FLAG="--no-rex"; shift ;;
     --dangerously-skip-permissions)
       EXTRA_FLAGS+=("--dangerously-skip-permissions")
       shift
@@ -72,7 +70,18 @@ if [[ -z "$PROMPT" ]]; then
   exit 2
 fi
 
-CMD=(agy -p "$PROMPT" --model "$MODEL" --output-format json --print-timeout "$TIMEOUT")
+if [[ -z "$LABEL" ]]; then
+  LABEL="Antigravity: ${MODEL}"
+fi
+
+TMP_LOG=""
+if [[ -z "$LOG_FILE" ]]; then
+  TMP_LOG="$(mktemp -t agy-wave.XXXXXX.log)"
+  LOG_FILE="$TMP_LOG"
+  trap 'rm -f "$TMP_LOG"' EXIT
+fi
+
+CMD=(agy -p "$PROMPT" --model "$MODEL" --mode auto --output-format stream-json --print-timeout "$TIMEOUT")
 if [[ -n "$CONVERSATION_ID" ]]; then
   CMD+=(--conversation "$CONVERSATION_ID")
 fi
@@ -80,15 +89,28 @@ if [[ ${#EXTRA_FLAGS[@]} -gt 0 ]]; then
   CMD+=("${EXTRA_FLAGS[@]}")
 fi
 
-RESULT="$("${CMD[@]}")"
-echo "$RESULT"
+REX_ARGS=(--label "$LABEL" --cwd "$PWD" --log "$LOG_FILE")
+if [[ -n "$REX_FLAG" ]]; then
+  REX_ARGS+=("$REX_FLAG")
+fi
 
-# Validate terminal status if jq is installed
+# Run via Rex pane (if inside Rex) so live progress is visible; suppress duplicate stdout here
+# and emit only the clean terminal JSON result envelope below.
+bash "${SCRIPT_DIR}/run-in-rex.sh" "${REX_ARGS[@]}" -- "${CMD[@]}" >/dev/null
+
 if command -v jq >/dev/null 2>&1; then
-  STATUS="$(printf '%s' "$RESULT" | jq -r '.status // "UNKNOWN"')"
-  if [[ "$STATUS" != "SUCCESS" ]]; then
-    ERR="$(printf '%s' "$RESULT" | jq -r '.error // "unknown error"')"
-    echo "agy run did not succeed (status=$STATUS): $ERR" >&2
-    exit 1
+  RESULT="$(jq -c 'select(.event=="result") | .result' "$LOG_FILE" 2>/dev/null | tail -n 1 || true)"
+  if [[ -n "$RESULT" ]]; then
+    echo "$RESULT"
+    STATUS="$(printf '%s' "$RESULT" | jq -r '.status // "UNKNOWN"')"
+    if [[ "$STATUS" != "SUCCESS" ]]; then
+      ERR="$(printf '%s' "$RESULT" | jq -r '.error // "unknown error"')"
+      echo "agy run did not succeed (status=$STATUS): $ERR" >&2
+      exit 1
+    fi
+  else
+    tail -n 20 "$LOG_FILE"
   fi
+else
+  tail -n 20 "$LOG_FILE"
 fi
