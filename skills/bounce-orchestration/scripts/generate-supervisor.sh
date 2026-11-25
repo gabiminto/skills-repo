@@ -12,6 +12,9 @@ set -euo pipefail
 #     [--sol-model openai/gpt-6.2-sol] \
 #     [--wave-minutes 24] \
 #     [--min-quota-pct 5] \
+#     [--review-every 3] \
+#     [--no-progress-limit 3] \
+#     [--notify] \
 #     [--wait-for-sol-80]
 
 RUN_DIR=""
@@ -21,18 +24,24 @@ GEMINI_MODEL="gemini-4-hydrogen-xhigh"
 SOL_MODEL="openai/gpt-6.2-sol"
 WAVE_MINUTES=24
 MIN_QUOTA_PCT=5
+REVIEW_EVERY=3
+NO_PROGRESS_LIMIT=3
+NOTIFY="0"
 WAIT_FLAG=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --run-dir)       RUN_DIR="$2"; shift 2 ;;
-    --cutoff)        CUTOFF="$2"; shift 2 ;;
-    --project-root)  PROJECT_ROOT="$2"; shift 2 ;;
-    --gemini-model)  GEMINI_MODEL="$2"; shift 2 ;;
-    --sol-model)     SOL_MODEL="$2"; shift 2 ;;
-    --wave-minutes)  WAVE_MINUTES="$2"; shift 2 ;;
-    --min-quota-pct) MIN_QUOTA_PCT="$2"; shift 2 ;;
-    --wait-for-sol-80) WAIT_FLAG="--wait-for-sol-80"; shift ;;
+    --run-dir)           RUN_DIR="$2"; shift 2 ;;
+    --cutoff)            CUTOFF="$2"; shift 2 ;;
+    --project-root)      PROJECT_ROOT="$2"; shift 2 ;;
+    --gemini-model)      GEMINI_MODEL="$2"; shift 2 ;;
+    --sol-model)         SOL_MODEL="$2"; shift 2 ;;
+    --wave-minutes)      WAVE_MINUTES="$2"; shift 2 ;;
+    --min-quota-pct)     MIN_QUOTA_PCT="$2"; shift 2 ;;
+    --review-every)      REVIEW_EVERY="$2"; shift 2 ;;
+    --no-progress-limit) NO_PROGRESS_LIMIT="$2"; shift 2 ;;
+    --notify)            NOTIFY="1"; shift ;;
+    --wait-for-sol-80)   WAIT_FLAG="--wait-for-sol-80"; shift ;;
     *) echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -95,6 +104,10 @@ load_dotenv(RUN / ".env")
 ROOT = Path(os.environ.get("BOUNCE_PROJECT_ROOT", str(RUN.parent.parent)))
 WAVE_SECONDS = int(os.environ.get("BOUNCE_WAVE_SECONDS", "1440"))
 MIN_QUOTA_PCT = int(os.environ.get("BOUNCE_MIN_QUOTA_PCT", "5"))
+REVIEW_EVERY = int(os.environ.get("BOUNCE_REVIEW_EVERY", "3"))
+NO_PROGRESS_LIMIT = int(os.environ.get("BOUNCE_NO_PROGRESS_LIMIT", "3"))
+CB_COOLDOWN_SECONDS = int(os.environ.get("BOUNCE_CB_COOLDOWN_SECONDS", "1800"))
+NOTIFY_ENABLED = os.environ.get("BOUNCE_NOTIFY", "0") == "1"
 
 GEMINI_MODEL = os.environ.get("BOUNCE_GEMINI_MODEL", "gemini-4-hydrogen-xhigh")
 GEMINI_EFFORT = os.environ.get("BOUNCE_GEMINI_EFFORT", "").strip()
@@ -110,16 +123,71 @@ SOL = ["opencode", "run", "--auto", "--archived", "--model", SOL_MODEL,
 os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{Path.home()}/.local/bin:{os.environ['PATH']}"
 
 
-def log(message):
+def log(message: str) -> None:
     line = f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {message}"
     print(line, flush=True)
     with (RUN / "supervisor.log").open("a") as file:
         print(line, file=file)
 
 
-def query(*args):
+def notify(title: str, message: str) -> None:
+    """Send an optional macOS notification without failing the loop."""
+    if not NOTIFY_ENABLED:
+        return
+    safe_title = title.replace('"', '\\"')
+    safe_msg = message.replace('"', '\\"')
+    try:
+        subprocess.run(
+            ["osascript", "-e", f'display notification "{safe_msg}" with title "{safe_title}"'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def query(*args) -> str:
     return subprocess.check_output(args, cwd=ROOT, stderr=subprocess.DEVNULL,
                                    text=True, timeout=20)
+
+
+def git_state() -> tuple[str, str]:
+    """Return (HEAD sha, working-tree porcelain status) for progress detection."""
+    try:
+        head = query("git", "rev-parse", "--short", "HEAD").strip()
+        dirty = query("git", "status", "--porcelain").strip()
+        return head, dirty
+    except (OSError, subprocess.SubprocessError):
+        return "no-git", ""
+
+
+def create_backup_branch() -> None:
+    """Create a lightweight local backup ref before the first wave."""
+    branch_name = f"bounce-backup/{RUN.name}"
+    try:
+        subprocess.run(
+            ["git", "branch", "-f", branch_name, "HEAD"],
+            cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            check=True, timeout=10
+        )
+        log(f"Created safety backup ref: {branch_name}")
+    except (OSError, subprocess.SubprocessError):
+        log("Skipped git backup ref (not a git repo or HEAD missing)")
+
+
+def write_status(state: str, **extra) -> None:
+    head, _ = git_state()
+    payload = {
+        "updated_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "state": state,
+        "head": head,
+        **extra,
+    }
+    (RUN / "status.json").write_text(json.dumps(payload, indent=2) + "\n")
+
+
+def append_metric(record: dict) -> None:
+    with (RUN / "metrics.jsonl").open("a") as file:
+        file.write(json.dumps(record) + "\n")
 
 
 def gemini_quota():
@@ -192,28 +260,43 @@ def terminate(process):
             pass
 
 
-def build_wave_prompt(deadline_time):
-    """Build the prompt sent to each wave agent."""
+def build_wave_prompt(deadline_time, mode: str) -> str:
+    """Build the prompt sent to each wave agent (build or cross-provider review)."""
+    if mode == "review":
+        return (
+            f"You are an independent QA and code reviewer running in {ROOT}. "
+            f"Read {RUN / 'handoff.md'}, {RUN / 'ledger.md'}, {RUN / 'message-board.md'}, "
+            "and recent git commits/diffs. Do NOT trust prior self-reports: run the "
+            "verification commands yourself, inspect edge cases and stubbed features, "
+            "and record concrete findings (severity + file:line) in message-board.md "
+            f"and handoff.md by {deadline_time:%H:%M:%S} local. Only edit code for tiny "
+            "critical fixes if clearly broken; otherwise queue fixes for the next build wave. "
+            "Do not start any supervisor or loop script."
+        )
     return (
         f"You are an autonomous orchestrator. Work in {ROOT}. "
         f"Read {RUN / 'handoff.md'}, {RUN / 'ledger.md'}, {RUN / 'message-board.md'} "
         f"and the project's AGENTS.md (if present). Lead ONE bounded wave of work; "
-        f"finish and update handoff.md by {deadline_time:%H:%M:%S} local. "
-        "Write the next actionable checkpoint before starting edits, update it as you go, "
-        "and return promptly once the wave is complete. Do not start any new supervisor or "
-        "loop script. If all approved work is exhausted, write a file named 'complete' in "
-        "the run directory."
+        f"finish, verify tests/builds, commit clean changes, and update handoff.md by "
+        f"{deadline_time:%H:%M:%S} local. Keep handoff.md concise (under 2 pages). "
+        "Do not start any new supervisor or loop script. If all approved work is "
+        "exhausted and verified, write a file named 'complete' in the run directory."
     )
 
 
-def wave(name, command, cutoff):
-    """Run one bounded agent wave. Returns True if it succeeded."""
+def wave(name: str, command: list[str], cutoff: float, mode: str) -> tuple[bool, float, bool, str]:
+    """Run one bounded agent wave. Returns (success, duration_s, made_progress, log_name)."""
     end = min(time.time() + WAVE_SECONDS, cutoff - 20)
     deadline = dt.datetime.fromtimestamp(end - 60)
-    prompt = build_wave_prompt(deadline)
+    prompt = build_wave_prompt(deadline, mode)
 
-    log(f"Starting {name}; wave deadline {dt.datetime.fromtimestamp(end):%H:%M:%S}")
-    trace = RUN / f"wave-{time.time_ns()}-{name}.log"
+    before_git = git_state()
+    handoff_path = RUN / "handoff.md"
+    before_handoff = handoff_path.stat().st_mtime if handoff_path.exists() else 0.0
+
+    log(f"Starting {name} ({mode}); wave deadline {dt.datetime.fromtimestamp(end):%H:%M:%S}")
+    trace = RUN / f"wave-{time.time_ns()}-{name}-{mode}.log"
+    started = time.monotonic()
 
     with trace.open("xb") as output:
         process = subprocess.Popen(
@@ -225,19 +308,25 @@ def wave(name, command, cutoff):
             status = process.wait(timeout=max(1, end - time.time()))
         except subprocess.TimeoutExpired:
             terminate(process)
-            log(f"{name} timed out; killed. {trace.name}")
-            return False
+            duration = round(time.monotonic() - started, 1)
+            log(f"{name} ({mode}) timed out after {duration}s; killed. {trace.name}")
+            return False, duration, False, trace.name
         finally:
             terminate(process)
 
+    duration = round(time.monotonic() - started, 1)
     tail = trace.read_bytes()[-32000:].lower()
     if name == "gemini":
         failed = b'"status":"error"' in tail or b'"status": "error"' in tail
     else:
         failed = b'"type":"error"' in tail or b'"type": "error"' in tail
 
-    log(f"{name} finished: exit {status}, provider error={failed}; {trace.name}")
-    return status == 0 and not failed
+    after_git = git_state()
+    after_handoff = handoff_path.stat().st_mtime if handoff_path.exists() else 0.0
+    made_progress = (after_git != before_git) or (after_handoff != before_handoff) or (RUN / "complete").exists()
+
+    log(f"{name} ({mode}) finished: exit {status}, error={failed}, progress={made_progress}, {duration}s; {trace.name}")
+    return (status == 0 and not failed), duration, made_progress, trace.name
 
 
 def main():
@@ -245,46 +334,106 @@ def main():
     cutoff = dt.datetime.fromisoformat(local_deadline).timestamp()
 
     if "--wait-for-sol-80" in sys.argv and not wait_for_sol_handoff(cutoff):
+        write_status("stopped", reason="handoff_window_closed")
         return
 
-    retry = {}
+    create_backup_branch()
+
+    retry_until: dict[str, float] = {}
+    fail_streak: dict[str, int] = {}
+    wave_count = 0
+    builds_since_review = 0
+    last_build_provider: str | None = None
+    no_progress_streak = 0
+
     log(f"Supervisor started; hard cutoff {dt.datetime.fromtimestamp(cutoff):%F %T}")
+    write_status("running", cutoff=local_deadline, waves=0)
 
     while time.time() < cutoff - 240 and not (RUN / "complete").exists():
+        # Decide whether this wave should be a cross-provider review pass
+        mode = "review" if (REVIEW_EVERY > 0 and builds_since_review >= REVIEW_EVERY) else "build"
+
         routes = [
             ("gemini", gemini_quota, GEMINI),
             ("sol", sol_quota, SOL),
         ]
+        # Prefer the opposite provider family for review waves when possible
+        if mode == "review" and last_build_provider == "gemini":
+            routes = [routes[1], routes[0]]
+
         launched = False
         for name, check_fn, command in routes:
-            if time.time() < retry.get(name, 0):
+            if time.time() < retry_until.get(name, 0):
                 continue
             if not check_quota(name, check_fn):
                 continue
             if time.time() >= cutoff - 240:
                 break
 
-            started = time.monotonic()
-            success = wave(name, command, cutoff)
+            write_status("running_wave", provider=name, mode=mode, waves=wave_count)
+            success, duration, made_progress, log_name = wave(name, command, cutoff, mode)
+            wave_count += 1
 
-            if not success or time.monotonic() - started < 25:
-                retry[name] = time.time() + 300
-                log(f"{name}: backing off five minutes after a failed or short wave")
+            append_metric({
+                "ts": dt.datetime.now().isoformat(timespec="seconds"),
+                "wave": wave_count,
+                "provider": name,
+                "mode": mode,
+                "success": success,
+                "duration_s": duration,
+                "progress": made_progress,
+                "head": git_state()[0],
+                "log": log_name,
+            })
+
+            if not success or duration < 25:
+                streak = fail_streak.get(name, 0) + 1
+                fail_streak[name] = streak
+                backoff = min(1800, 300 * (2 ** (streak - 1)))
+                retry_until[name] = time.time() + backoff
+                log(f"{name}: exponential backoff {backoff // 60}m after failure/short wave (streak={streak})")
+            else:
+                fail_streak[name] = 0
+                if mode == "review":
+                    builds_since_review = 0
+                else:
+                    builds_since_review += 1
+                    last_build_provider = name
+
+            if made_progress:
+                no_progress_streak = 0
+            else:
+                no_progress_streak += 1
+                log(f"No git/handoff progress detected (streak={no_progress_streak}/{NO_PROGRESS_LIMIT})")
+
+            if NO_PROGRESS_LIMIT > 0 and no_progress_streak >= NO_PROGRESS_LIMIT:
+                cooldown = max(0, min(CB_COOLDOWN_SECONDS, cutoff - 240 - time.time()))
+                log(f"Circuit breaker OPEN after {no_progress_streak} no-progress waves; cooling down {int(cooldown // 60)}m before HALF_OPEN retry")
+                write_status("circuit_open", waves=wave_count, no_progress_streak=no_progress_streak)
+                notify("Bounce Orchestration", f"Circuit breaker opened after {no_progress_streak} no-progress waves.")
+                if cooldown > 0:
+                    time.sleep(cooldown)
+                no_progress_streak = max(0, NO_PROGRESS_LIMIT - 1)  # HALF_OPEN: 1 probe wave
 
             launched = True
             break
 
         if not launched:
             sleep_time = max(0, min(180, cutoff - 240 - time.time()))
+            write_status("sleeping", waves=wave_count, sleep_s=int(sleep_time))
             if sleep_time > 0:
                 time.sleep(sleep_time)
 
-    log("Supervisor finished; see handoff.md and wave logs")
+    final_state = "complete" if (RUN / "complete").exists() else "cutoff_reached"
+    write_status(final_state, waves=wave_count, cutoff=local_deadline)
+    log(f"Supervisor finished ({final_state}, {wave_count} waves); see handoff.md and metrics.jsonl")
+    notify("Bounce Orchestration", f"Finished ({final_state}) after {wave_count} waves.")
 
 
 def wait_for_sol_handoff(cutoff):
     """Block until the interactive Sol lead hits 80% 5h usage, then give a 10m grace window."""
     log("Workers paused while interactive lead runs (resume at 80% of OpenAI 5h quota used)")
+    write_status("waiting_for_sol_80")
     handoff_flag = RUN / "handoff-requested"
     grace_seconds = 600
 
@@ -336,6 +485,7 @@ if __name__ == "__main__":
         try:
             main()
         except KeyboardInterrupt:
+            write_status("stopped_manually")
             log("Supervisor stopped manually")
 PYTHON_EOF
 
@@ -344,6 +494,9 @@ cat > "$RUN_DIR/.env" << EOF
 BOUNCE_PROJECT_ROOT=$PROJECT_ROOT
 BOUNCE_WAVE_SECONDS=$((WAVE_MINUTES * 60))
 BOUNCE_MIN_QUOTA_PCT=$MIN_QUOTA_PCT
+BOUNCE_REVIEW_EVERY=$REVIEW_EVERY
+BOUNCE_NO_PROGRESS_LIMIT=$NO_PROGRESS_LIMIT
+BOUNCE_NOTIFY=$NOTIFY
 BOUNCE_GEMINI_MODEL=$GEMINI_MODEL
 BOUNCE_SOL_MODEL=$SOL_MODEL
 EOF

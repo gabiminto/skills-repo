@@ -6,9 +6,10 @@ description: >-
   (Gemini 4 Hydrogen) and OpenCode (GPT-6.2 Sol) based on live quota
   availability. When one provider's 5-hour window runs out, the supervisor
   automatically switches to the other. A Python supervisor process polls
-  quotas, enforces a hard time cutoff, and dispatches bounded waves with
-  per-wave deadlines. Each wave reads a shared handoff file so context
-  survives provider switches without losing progress.
+  quotas, enforces a hard time cutoff, runs periodic cross-provider review
+  waves, guards against stuck loops with a no-progress circuit breaker, and
+  dispatches bounded waves with per-wave deadlines. Each wave reads a shared
+  handoff file so context survives provider switches without losing progress.
 disable-model-invocation: true
 metadata:
   opencode/autoinvoke: false
@@ -32,28 +33,33 @@ in Antigravity) when:
 ## How It Works
 
 ```text
-┌─────────────────────────────────────┐
-│          Python Supervisor          │
-│  (single-instance via file lock)    │
-├─────────────────────────────────────┤
-│  Loop until cutoff:                 │
-│    1. Poll Gemini quota (agy)       │
-│    2. Poll Sol quota (openusage)    │
-│    3. Dispatch a bounded wave to    │
-│       whichever provider has quota  │
-│    4. On wave finish, re-poll       │
-│    5. If neither has quota, sleep   │
-│       3 min and retry               │
-│    6. Back off 5 min on failure     │
-└─────────────────────────────────────┘
-         ↕ Shared State ↕
+┌──────────────────────────────────────────┐
+│            Python Supervisor             │
+│     (single-instance via file lock)      │
+├──────────────────────────────────────────┤
+│  On start: create git bounce-backup ref  │
+│  Loop until cutoff:                      │
+│    1. Poll Gemini (agy) & Sol (openusage)│
+│    2. Every Nth build wave, schedule a   │
+│       cross-provider QA/review wave      │
+│    3. Dispatch bounded wave (24m cap)    │
+│    4. Log metrics.jsonl + status.json    │
+│    5. Exponential backoff on failures    │
+│       (5m -> 10m -> 20m -> 30m cap)      │
+│    6. Trip HALF_OPEN circuit breaker     │
+│       after 3 consecutive no-progress    │
+│       waves (30m cooldown, auto-recovers)│
+└──────────────────────────────────────────┘
+             ↕ Shared State ↕
    handoff.md · ledger.md · message-board.md
 ```
 
-Each wave is a single `agy -p` or `opencode run` invocation with:
+Each wave is a fresh `agy -p` or `opencode run` session (context reset per wave
+to avoid context rot) with:
 - A **per-wave deadline** (default 24 minutes).
 - A prompt pointing at `handoff.md`, `ledger.md`, and `message-board.md`.
-- Instructions to complete one bounded chunk of work, update handoff, and exit.
+- Instructions to complete one bounded chunk of work, verify, commit, update
+  handoff, and exit.
 
 ## Prerequisites
 
@@ -74,8 +80,9 @@ Confirm three things up front:
    `YYYY-MM-DD HH:MM:SS` timestamp back to the user.
 2. **Approved scope & guardrails:** What work is in scope, and what is
    off-limits (pushes, merges to `main`, releases, destructive resets).
-3. **Start mode:** Immediate supervisor takeover, or `--wait-for-sol-80` if an
-   interactive lead session is running first.
+3. **Start mode & notifications:** Immediate takeover vs. `--wait-for-sol-80`,
+   and whether to enable `--notify` (macOS desktop notifications on finish or
+   circuit-breaker trip).
 
 ## Step 2: Prepare the Run Directory
 
@@ -90,6 +97,8 @@ path). The supervisor and all waves share this directory:
 ├── handoff.md          # Cross-provider resume state
 ├── ledger.md           # Task progress log
 ├── message-board.md    # Shared append-only coordination log
+├── status.json         # Live supervisor state snapshot (inspectable anytime)
+├── metrics.jsonl       # Append-only per-wave telemetry (duration, progress, head)
 ├── briefs/             # Per-task briefs (optional)
 ├── reports/            # Per-task evidence and logs
 ├── supervisor.log      # Timestamped supervisor activity
@@ -124,7 +133,10 @@ bash scripts/generate-supervisor.sh \
   --gemini-model gemini-4-hydrogen-xhigh \
   --sol-model openai/gpt-6.2-sol \
   --wave-minutes 24 \
-  --min-quota-pct 5
+  --min-quota-pct 5 \
+  --review-every 3 \
+  --no-progress-limit 3 \
+  --notify
 ```
 
 Then launch it in a Rex pane or background terminal:
@@ -149,11 +161,12 @@ lead's OpenAI 5-hour quota hits 80% used, the supervisor touches
 and then takes over automatically. The lead can also trigger handoff early by
 touching a `resume-now` file.
 
-## Step 5: Monitor
+## Step 5: Monitor & Morning Check
 
+- **Live status snapshot**: `cat .opencode-orch/<run-id>/status.json`
+- **Per-wave metrics**: `cat .opencode-orch/<run-id>/metrics.jsonl`
 - **Supervisor log**: `tail -f .opencode-orch/<run-id>/supervisor.log`
-- **Quota dashboard**: The `openusage` TUI or `bash scripts/check-usage.sh`
-- **Wave logs**: Each wave writes to `wave-<timestamp>-<provider>.log`
+- **Safety rollback**: `git reset --hard bounce-backup/<run-id>` (created automatically at start)
 - **Completion**: A wave that finds all work done creates a `complete` file,
   which stops the supervisor cleanly.
 
@@ -166,50 +179,22 @@ touching a `resume-now` file.
 | Gemini | `agy -p /usage` | `remaining_fraction` on 5h + weekly buckets | >= 5% on both |
 | Sol | `openusage export --source daemon` | `rate_limit_primary.remaining` + `rate_limit_secondary.remaining` | >= 5% on both |
 
-### Wave Lifecycle
+### Built-In Safeguards
 
-1. **Start**: Subprocess in a new process group, stdout/stderr to wave log.
-2. **Deadline**: `min(wave_minutes, cutoff - 20s)`. Wave killed on timeout.
-3. **Exit check**: exit code 0 + no provider error JSON in tail -> success.
-4. **Backoff**: Failed or very short (< 25s) waves trigger a 5-minute retry
-   cooldown for that provider.
-5. **Rotation**: After each wave, re-poll all providers in priority order.
-
-### Provider Priority
-
-The supervisor tries providers in order: **Gemini first, then Sol**. This is
-configurable in the generated `run.py`. Gemini is preferred because:
-- It runs on a separate quota pool from the interactive OpenCode session.
-- Hydrogen xhigh provides strong reasoning at the cost of Gemini quota only.
-
-### Graceful Shutdown
-
-- **Hard cutoff**: 4 minutes before the cutoff time, the supervisor stops
-  dispatching and exits.
-- **SIGTERM/SIGINT**: Caught and converted to `KeyboardInterrupt`; the
-  supervisor logs the stop and exits cleanly.
-- **File lock**: Prevents duplicate supervisors on the same run directory.
-
-## Customization
-
-### Adding providers
-
-Add a new entry to the `routes` list in `run.py` with:
-1. A name string.
-2. A quota-check function returning `(available: bool, detail: str)`.
-3. The CLI command list for that provider.
-
-### Changing wave duration
-
-Pass `--wave-minutes` to `generate-supervisor.sh` or edit `BOUNCE_WAVE_SECONDS`
-in `.opencode-orch/<run-id>/.env`.
-
-### Interactive lead handoff
-
-The `--wait-for-sol-80` mode creates a `handoff-requested` sentinel when the
-threshold is hit, waits 10 minutes for the lead to finish gracefully (unless
-`resume-now` is touched sooner), then takes over. The lead should watch for
-`handoff-requested` and wrap up.
+1. **Cross-provider review waves (`--review-every 3`):** After every 3
+   successful build waves, schedules an independent QA/review wave preferring
+   the opposite provider family (Gemini builds -> Sol reviews, and vice versa)
+   to catch stubbed features and blind spots. Set `--review-every 0` to disable.
+2. **No-progress circuit breaker (`--no-progress-limit 3`):** Compares `git`
+   state and `handoff.md` mtime before/after each wave. After 3 consecutive
+   waves with zero progress, opens the circuit for a 30-minute cooldown, then
+   enters `HALF_OPEN` for a single probe wave instead of permanently halting.
+3. **Exponential failure backoff:** Failed or short (< 25s) waves back off
+   `5m -> 10m -> 20m -> 30m` (resets on the next successful wave).
+4. **Safety backup branch:** Forces a local `bounce-backup/<run-id>` ref at
+   `HEAD` before wave 1 so an unattended run is always trivially reversible.
+5. **Graceful shutdown:** Stops dispatching 4 minutes before `cutoff`, catches
+   `SIGTERM`/`SIGINT`, and prevents duplicate supervisors with `fcntl` lock.
 
 ## Gotchas
 
@@ -220,10 +205,8 @@ threshold is hit, waits 10 minutes for the lead to finish gracefully (unless
 - **Never invert remaining vs. used.** `agy -p /usage` reports **remaining**
   fraction (100% = full). `openusage` Codex metrics report **used** and
   **remaining** as separate fields. Always read the field name.
-- **Don't run two supervisors.** The file lock prevents it, and the lock is
-  released automatically on process exit.
 - **Wave prompts must be self-contained.** Each wave starts a fresh agent
   session with no memory of previous waves. Everything must come from the
   shared files (handoff, ledger, message board).
-- **Respect the project's AGENTS.md.** The wave prompt should tell the agent
-  to read it. Don't override project rules in the supervisor.
+- **Respect the project's AGENTS.md.** The wave prompt tells the agent to read
+  it. Don't override project rules in the supervisor.
