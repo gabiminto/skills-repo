@@ -1,10 +1,10 @@
-# OpenCode Orchestrator Skill
+# OpenCode & Antigravity Orchestrator Skill
 
-A lean, hybrid multi-agent orchestration skill and custom subagent pack for [OpenCode V2](https://opencode.ai/docs/skills/).
+A lean, hybrid multi-agent orchestration skill and custom subagent pack for both [OpenCode V2](https://opencode.ai/docs/skills/) and [Google Antigravity](https://antigravity.google/docs/customization-discovery/) (App + `agy` CLI).
 
-It turns your primary session (typically **GPT-6.2 Sol**) into an explicit-invoke (`@orchestrator`) coordinator that:
+It turns your primary session (typically **GPT-6.2 Sol** in OpenCode, or **Gemini 4 Hydrogen** in Antigravity) into an explicit-invoke (`@orchestrator` / `/orchestrator`) coordinator that:
 - Checks live provider usage with [OpenUsage CLI](https://github.com/janekbaraniewski/openusage) (`openusage export --output - --format json`) before planning and between waves.
-- Routes tasks by **intent category** (`quick`, `visual-engineering`, `standard`, `deep`, `review`) with automatic quota fallback chains across **GPT-6.2 Sol**, **GPT-6.2 Astra**, **Claude Sonnet 5.5**, and **Gemini 4 Hydrogen** (spawned headlessly via the [Antigravity CLI (`agy`)](https://antigravity.google/docs/cli/headless/)).
+- Routes tasks by **intent category** (`quick`, `visual-engineering`, `standard`, `deep`, `review`) with automatic quota fallback chains across **GPT-6.2 Sol**, **GPT-6.2 Astra**, **Claude Sonnet 5.5**, and **Gemini 4 Hydrogen** (bridging bidirectionally between `opencode run` and [Antigravity CLI (`agy`)](https://antigravity.google/docs/cli/headless/)).
 - Plans first (with an optional read-only gap-check on big plans) and asks for approval before dispatching workers.
 - Runs 2-3 disjoint modules in parallel and serializes shared contracts/glue files, coordinating via self-contained **briefs** (with a contract-challenge rule and Design-First Gate for high-risk slices), a compaction-safe **ledger**, and an append-only **message board**.
 - Enforces **evidence discipline** (`direct` / `proxy` / `local` / `blocked`), **clean-context review**, **reviewer-only closure**, **30-line worker replies**, capability-first wave updates, and **decision-ready blocker briefs**.
@@ -14,16 +14,20 @@ It turns your primary session (typically **GPT-6.2 Sol**) into an explicit-invok
 
 ```text
 .
-├── install.sh                                   # Global installer for ~/.config/opencode/
-├── agents/
+├── install.sh                                   # Global installer (--target all|opencode|antigravity)
+├── agents/                                      # OpenCode V2 subagents (~/.config/opencode/agents/)
 │   ├── orch-sol.md                              # GPT-6.2 Sol everyday worker
 │   ├── orch-astra.md                            # GPT-6.2 Astra architecture & hard-bug worker
 │   ├── orch-sonnet.md                           # Claude Sonnet 5.5 multi-file worker
 │   ├── orch-reviewer.md                         # Independent read-only spec & code reviewer
 │   └── orch-hydrogen.md                         # Bridge subagent invoking agy CLI (Gemini 4 Hydrogen)
+├── agents-antigravity/                          # Antigravity subagents (~/.gemini/config/agents/)
+│   ├── orch-hydrogen.md                         # Native Antigravity worker
+│   ├── orch-reviewer.md                         # Independent read-only reviewer (commandExecutionPolicy: off)
+│   └── orch-opencode.md                         # Bridge subagent invoking opencode run headlessly
 └── skills/
-    └── orchestrator/
-        ├── SKILL.md                             # Main skill (opencode/autoinvoke: false)
+    └── orchestrator/                            # Shared skill bundle for both OpenCode & Antigravity
+        ├── SKILL.md                             # Main skill (explicit-invoke only)
         ├── references/
         │   ├── model-routing.md                 # Category fallback chains & model strengths
         │   ├── templates.md                     # Ledger, message board, brief, report, decision brief, handoff
@@ -31,19 +35,24 @@ It turns your primary session (typically **GPT-6.2 Sol**) into an explicit-invok
         └── scripts/
             ├── check-usage.sh                   # Queries openusage export / blocks as JSON
             ├── init-workspace.sh                # Creates .opencode-orch/<run-id>/
-            └── run-agy.sh                       # Headless agy wrapper for Gemini 4 Hydrogen
+            ├── run-agy.sh                       # Headless agy wrapper for Gemini 4 Hydrogen
+            └── run-opencode.sh                  # Headless opencode run wrapper for Antigravity
 ```
 
 ## Install
 
 ```bash
 chmod +x install.sh
-./install.sh
+./install.sh                    # Symlink into both OpenCode and Antigravity
+# Or target one tool:
+./install.sh --target opencode
+./install.sh --target antigravity
 ```
 
-This symlinks the skill into `~/.config/opencode/skills/orchestrator` and the subagents into `~/.config/opencode/agents/orch-*.md`, so edits committed in this repo take effect immediately after restarting OpenCode.
+- **OpenCode:** installs to `~/.config/opencode/skills/orchestrator` and `~/.config/opencode/agents/orch-*.md`.
+- **Antigravity (App + `agy` CLI):** installs to `~/.gemini/config/skills/orchestrator` and `~/.gemini/config/agents/orch-*.md`.
 
-### Verify Your Model IDs
+### Verify Your OpenCode Model IDs
 
 OpenCode provider prefixes depend on how you authenticated (for example `openai/...`, `anthropic/...`, `opencode/...`, or `github-copilot/...`). Run:
 
@@ -55,13 +64,12 @@ If your provider prefixes differ, update the `model:` line in `agents/orch-sol.m
 
 ## Usage
 
-Because `metadata.opencode/autoinvoke` is set to `false`, normal OpenCode sessions stay lightweight. Invoke the orchestrator explicitly whenever you want multi-agent execution:
+Because `disable-model-invocation: true` and `metadata.opencode/autoinvoke: false` are both set, normal sessions stay lightweight. Invoke the orchestrator explicitly whenever you want multi-agent execution:
 
-```text
-@orchestrator Add OAuth login and a settings page, keeping backend and frontend cleanly tested.
-```
+- **In OpenCode:** `@orchestrator Add OAuth login and a settings page, keeping backend and frontend cleanly tested.`
+- **In Antigravity (App or `agy` CLI):** `/orchestrator Add OAuth login and a settings page, keeping backend and frontend cleanly tested.`
 
-To resume after a wind-down handoff (in a later window or on a different subscription):
+To resume after a wind-down handoff (in a later window, on another subscription, or even switching between OpenCode and Antigravity):
 
 ```text
 @orchestrator Resume from .opencode-orch/<run-id>/handoff.md and .opencode-orch/<run-id>/ledger.md
@@ -75,7 +83,7 @@ To resume after a wind-down handoff (in a later window or on a different subscri
 | `visual-engineering` | [Gemini 4 Hydrogen](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/) (`high`) -> Claude Sonnet 5.5 -> GPT-6.2 Sol | Frontend UI, styling, interactive prototyping |
 | `standard` | [Claude Sonnet 5.5](https://opencode.ai/console/models) -> GPT-6.2 Sol -> Gemini 4 Hydrogen (`high`) | Multi-file features, spec-strict edits, refactors |
 | `deep` | [GPT-6.2 Astra](https://developers.openai.com/api/docs/models) -> Claude Sonnet 5.5 -> Gemini 4 Hydrogen (`xhigh`) | Architecture, hard debugging, security/concurrency, plan gap-checks |
-| `review` | `orch-reviewer` (Sonnet, read-only) -> GPT-6.2 Astra -> GPT-6.2 Sol | Cross-family spec compliance & regression checks |
+| `review` | `orch-reviewer` (read-only) -> GPT-6.2 Astra -> GPT-6.2 Sol | Cross-family spec compliance & regression checks |
 
 ### Enabling Gemini 4 Neon Later
 

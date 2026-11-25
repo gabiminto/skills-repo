@@ -1,33 +1,45 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Install or uninstall the OpenCode Orchestrator skill and custom subagents globally.
+# Install or uninstall the Orchestrator skill and custom subagents globally
+# for OpenCode (~/.config/opencode/) and/or Antigravity (~/.gemini/config/).
+#
 # Usage:
-#   ./install.sh                # Symlink into ~/.config/opencode/ (recommended for git workflow)
-#   ./install.sh --copy         # Copy files instead of symlinking
-#   ./install.sh --uninstall    # Remove installed skill and orch-* agents
-#   ./install.sh --check-models # List available OpenCode models to verify agent model IDs
+#   ./install.sh                          # Symlink into both OpenCode and Antigravity (default)
+#   ./install.sh --target opencode        # OpenCode only
+#   ./install.sh --target antigravity     # Antigravity (App + agy CLI) only
+#   ./install.sh --copy                   # Copy files instead of symlinking
+#   ./install.sh --uninstall              # Uninstall from selected target(s)
+#   ./install.sh --check-models           # List available OpenCode models to verify agent model IDs
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPENCODE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
-SKILLS_DEST="${OPENCODE_DIR}/skills/orchestrator"
-AGENTS_DEST="${OPENCODE_DIR}/agents"
+ANTIGRAVITY_DIR="${HOME}/.gemini/config"
 
 MODE="symlink"
 ACTION="install"
+TARGET="all"
 
-for arg in "$@"; do
-  case "$arg" in
-    --copy) MODE="copy" ;;
-    --symlink) MODE="symlink" ;;
-    --uninstall) ACTION="uninstall" ;;
-    --check-models) ACTION="check-models" ;;
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --copy) MODE="copy"; shift ;;
+    --symlink) MODE="symlink"; shift ;;
+    --uninstall) ACTION="uninstall"; shift ;;
+    --check-models) ACTION="check-models"; shift ;;
+    --target)
+      TARGET="${2:-}"
+      if [[ "$TARGET" != "all" && "$TARGET" != "opencode" && "$TARGET" != "antigravity" ]]; then
+        echo "Invalid --target '$TARGET'. Expected: all, opencode, or antigravity." >&2
+        exit 2
+      fi
+      shift 2
+      ;;
     -h|--help)
-      sed -n '3,9p' "$0"
+      sed -n '3,13p' "$0"
       exit 0
       ;;
     *)
-      echo "Unknown option: $arg" >&2
+      echo "Unknown option: $1" >&2
       exit 2
       ;;
   esac
@@ -44,39 +56,57 @@ if [[ "$ACTION" == "check-models" ]]; then
   exit 0
 fi
 
+install_pair() {
+  local src="$1"
+  local dst="$2"
+  rm -rf "$dst"
+  if [[ "$MODE" == "symlink" ]]; then
+    ln -s "$src" "$dst"
+  else
+    cp -R "$src" "$dst"
+  fi
+}
+
 if [[ "$ACTION" == "uninstall" ]]; then
-  rm -rf "$SKILLS_DEST"
-  for agent_file in "${REPO_DIR}"/agents/orch-*.md; do
-    base="$(basename "$agent_file")"
-    rm -f "${AGENTS_DEST}/${base}"
-  done
-  echo "Uninstalled orchestrator skill and orch-* subagents from ${OPENCODE_DIR}."
+  if [[ "$TARGET" == "all" || "$TARGET" == "opencode" ]]; then
+    rm -rf "${OPENCODE_DIR}/skills/orchestrator"
+    for agent_file in "${REPO_DIR}"/agents/orch-*.md; do
+      rm -f "${OPENCODE_DIR}/agents/$(basename "$agent_file")"
+    done
+    echo "Uninstalled from OpenCode (${OPENCODE_DIR})."
+  fi
+  if [[ "$TARGET" == "all" || "$TARGET" == "antigravity" ]]; then
+    rm -rf "${ANTIGRAVITY_DIR}/skills/orchestrator"
+    for agent_file in "${REPO_DIR}"/agents-antigravity/orch-*.md; do
+      rm -f "${ANTIGRAVITY_DIR}/agents/$(basename "$agent_file")"
+    done
+    echo "Uninstalled from Antigravity (${ANTIGRAVITY_DIR})."
+  fi
   exit 0
 fi
 
-mkdir -p "${OPENCODE_DIR}/skills" "${AGENTS_DEST}"
 chmod +x "${REPO_DIR}"/skills/orchestrator/scripts/*.sh
 
-rm -rf "$SKILLS_DEST"
-if [[ "$MODE" == "symlink" ]]; then
-  ln -s "${REPO_DIR}/skills/orchestrator" "$SKILLS_DEST"
-else
-  cp -R "${REPO_DIR}/skills/orchestrator" "$SKILLS_DEST"
+if [[ "$TARGET" == "all" || "$TARGET" == "opencode" ]]; then
+  mkdir -p "${OPENCODE_DIR}/skills" "${OPENCODE_DIR}/agents"
+  install_pair "${REPO_DIR}/skills/orchestrator" "${OPENCODE_DIR}/skills/orchestrator"
+  for agent_file in "${REPO_DIR}"/agents/orch-*.md; do
+    install_pair "$agent_file" "${OPENCODE_DIR}/agents/$(basename "$agent_file")"
+  done
+  echo "Installed OpenCode (${MODE}) -> ${OPENCODE_DIR}/skills/orchestrator + agents/orch-*.md"
 fi
 
-for agent_file in "${REPO_DIR}"/agents/orch-*.md; do
-  base="$(basename "$agent_file")"
-  rm -f "${AGENTS_DEST}/${base}"
-  if [[ "$MODE" == "symlink" ]]; then
-    ln -s "$agent_file" "${AGENTS_DEST}/${base}"
-  else
-    cp "$agent_file" "${AGENTS_DEST}/${base}"
-  fi
-done
+if [[ "$TARGET" == "all" || "$TARGET" == "antigravity" ]]; then
+  mkdir -p "${ANTIGRAVITY_DIR}/skills" "${ANTIGRAVITY_DIR}/agents"
+  install_pair "${REPO_DIR}/skills/orchestrator" "${ANTIGRAVITY_DIR}/skills/orchestrator"
+  for agent_file in "${REPO_DIR}"/agents-antigravity/orch-*.md; do
+    install_pair "$agent_file" "${ANTIGRAVITY_DIR}/agents/$(basename "$agent_file")"
+  done
+  echo "Installed Antigravity (${MODE}) -> ${ANTIGRAVITY_DIR}/skills/orchestrator + agents/orch-*.md"
+fi
 
-echo "Installed orchestrator skill (${MODE}) -> ${SKILLS_DEST}"
-echo "Installed subagents (${MODE}) -> ${AGENTS_DEST}/orch-*.md"
 echo ""
 echo "Next steps:"
-echo "  1. Run './install.sh --check-models' to verify your exact provider/model IDs in agents/orch-*.md."
-echo "  2. Restart OpenCode, then invoke explicitly with '@orchestrator <your goal>'."
+echo "  1. Run './install.sh --check-models' to verify your exact OpenCode provider/model IDs in agents/orch-*.md."
+echo "  2. In OpenCode, invoke explicitly with '@orchestrator <your goal>'."
+echo "  3. In Antigravity (App or agy CLI), invoke explicitly with '/orchestrator <your goal>'."

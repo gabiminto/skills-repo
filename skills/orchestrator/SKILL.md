@@ -1,13 +1,14 @@
 ---
 name: orchestrator
-description: Lean hybrid multi-agent orchestrator for OpenCode. Plans multi-step tasks, checks live usage limits via openusage, routes work by intent category across specialized subagents (GPT-6.2 Sol, GPT-6.2 Astra, Claude Sonnet 5.5, and Gemini 4 Hydrogen via agy CLI) using briefs, a ledger, and a shared message board, enforces clean-context review and evidence discipline, and winds down cleanly with a handoff file before hitting quota limits.
+description: Lean hybrid multi-agent orchestrator for OpenCode and Antigravity. Plans multi-step tasks, checks live usage limits via openusage, routes work by intent category across specialized subagents (GPT-6.2 Sol, GPT-6.2 Astra, Claude Sonnet 5.5, and Gemini 4 Hydrogen) using briefs, a ledger, and a shared message board, enforces clean-context review and evidence discipline, and winds down cleanly with a handoff file before hitting quota limits.
+disable-model-invocation: true
 metadata:
   opencode/autoinvoke: false
 ---
 
 # Orchestrator
 
-Coordinate complex, multi-step coding work from a single lead session (typically GPT-6.2 Sol) without polluting your context window or leaving half-finished code when usage limits tighten.
+Coordinate complex, multi-step coding work from a single lead session (typically GPT-6.2 Sol in OpenCode, or Gemini 4 Hydrogen in Antigravity) without polluting your context window or leaving half-finished code when usage limits tighten.
 
 ## Core Principles
 
@@ -16,7 +17,7 @@ Coordinate complex, multi-step coding work from a single lead session (typically
 - **Hybrid dispatch with strict boundaries.** Run 2-3 genuinely disjoint modules in parallel; serialize shared contracts, glue files, and dependent steps.
 - **Verify, never trust self-reports.** Require honest evidence tags (`direct`, `proxy`, `local`, `blocked`) and check real `git status` and command output yourself.
 - **Never leave broken code.** You may use up to the full 5-hour usage window, provided you reserve enough headroom to finish in-flight tasks, verify tests/builds, commit clean state, and write `handoff.md`.
-- **Ask with decision briefs.** Stop and ask the user only for plan approval, destructive/external actions (pushes, merges, deletes), or real spec ambiguities — always using the Decision Brief format in `references/templates.md`.
+- **Ask with decision briefs.** Stop and ask the user only for plan approval, destructive/external actions (pushes, merges, deletes), or real spec ambiguities - always using the Decision Brief format in `references/templates.md`.
 - **Prune dead rules.** Treat this skill as a living runbook: remove any gate that never catches real issues so instructions stay short and high-signal.
 
 ## Workspace Layout
@@ -38,7 +39,7 @@ Ensure `.opencode-orch/` is git-ignored (or excluded from commits) unless the us
 
 ### Step 1: Scope, Check Usage, and Plan
 
-1. Read the user's goal and inspect the relevant files (or dispatch `explore` for read-only discovery).
+1. Read the user's goal and inspect the relevant files (or dispatch read-only discovery).
 2. Check current provider usage and quota state before selecting routes:
 
    ```bash
@@ -46,7 +47,7 @@ Ensure `.opencode-orch/` is git-ignored (or excluded from commits) unless the us
    ```
 
 3. Read `references/model-routing.md` and assign each task an **intent category** (`quick`, `visual-engineering`, `standard`, `deep`, `review`), which resolves through its ordered subagent fallback chain based on live headroom.
-4. **Optional Plan Gap-Check (large or risky brownfield plans):** Before showing the plan to the user, dispatch one read-only pass to `orch-astra` to verify that referenced files exist, no two tasks contradict each other, and no critical edge cases are missing.
+4. **Optional Plan Gap-Check (large or risky brownfield plans):** Before showing the plan to the user, dispatch one read-only pass to `orch-astra` (or `orch-opencode` targeting `orch-astra` when running in Antigravity) to verify that referenced files exist, no two tasks contradict each other, and no critical edge cases are missing.
 5. Present a concise plan to the user containing:
    - Numbered tasks, dependencies, and which tasks run in parallel vs. sequentially (noting any shared contracts serialized first).
    - Assigned category and resolved subagent/model for each task, plus any Design-First Gate tasks.
@@ -79,10 +80,10 @@ For each ready wave:
    - The **challenge-contract rule**: instruct the worker to challenge the brief and stop before editing if any path, requirement, or premise looks wrong.
    - Verification commands and required evidence level (`direct`, `proxy`, `local`, or `blocked`).
    - Paths to `message-board.md` (read first; append-only updates) and `reports/task-NN-report.md` (full report goes there; chat reply capped at ~30 lines).
-3. **Dispatch subagents:**
-   - Launch independent tasks in the same turn so OpenCode runs them concurrently.
-   - Run dependent or overlapping-file tasks one writer at a time.
-   - To use **Gemini 4 Hydrogen**, dispatch `orch-hydrogen` (which runs `scripts/run-agy.sh` headlessly in the background).
+3. **Dispatch subagents (host-aware):**
+   - Launch independent tasks in the same turn so they run concurrently; run dependent or overlapping-file tasks one writer at a time.
+   - **In OpenCode:** dispatch `orch-sol`, `orch-astra`, `orch-sonnet`, or `orch-reviewer` natively, and dispatch `orch-hydrogen` (wraps `scripts/run-agy.sh`) for Gemini 4 Hydrogen.
+   - **In Antigravity (`agy` / App):** dispatch `orch-hydrogen` or `orch-reviewer` natively, and dispatch `orch-opencode` (wraps `scripts/run-opencode.sh --agent <name>`) to delegate to `orch-sol`, `orch-astra`, `orch-sonnet`, or `orch-reviewer` in OpenCode.
    - Keep dispatch prompts short: point to the brief, `message-board.md`, and report path instead of pasting session history.
    - Instruct workers never to spawn subagents.
 4. **Verify worker output (no blind trust):**
@@ -92,7 +93,7 @@ For each ready wave:
 
 ### Step 4: Clean-Context Review, Verification, and Closure
 
-- **Clean-context review:** For non-trivial changes, dispatch `orch-reviewer` (read-only) with **only** the task brief, report path, and git diff range (`BASE..HEAD`) — **never paste your own reasoning or assumptions** so the reviewer stays independent. Prefer a different model family than the implementer when quota allows.
+- **Clean-context review:** For non-trivial changes, dispatch `orch-reviewer` (read-only) with **only** the task brief, report path, and git diff range (`BASE..HEAD`) - **never paste your own reasoning or assumptions** so the reviewer stays independent. Prefer a different model family than the implementer when quota allows.
 - **Anti-ping-pong fix loop:** If the reviewer flags real spec gaps or bugs, send a scoped fix pass back to the implementer (cap at 2 rounds before escalating to `deep` or asking the user). If 2+ rounds uncover defects in the same subsystem, stop patching one line at a time: write out the full invariant, fix every face at once, and run one review.
 - **Post-wave integration check:** Run the project's test/build command after integrating each parallel wave to catch cross-task conflicts early.
 - **Reviewer-only closure:** Flip a task from `ready-for-review` to `done` in `ledger.md` (with its commit SHA) **only** after verification passes and (for non-trivial tasks) `orch-reviewer` returns `APPROVED`.
