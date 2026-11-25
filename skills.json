@@ -1,0 +1,165 @@
+{
+  "version": 1,
+  "dependencies": [
+    {
+      "name": "opencode",
+      "check_cmd": "opencode",
+      "description": "OpenCode V2 CLI coding agent",
+      "required_by": ["orchestrator", "bounce-orchestration"],
+      "install": {
+        "brew": "brew install anomalyco/tap/opencode-v2",
+        "macos": "curl -fsSL https://opencode.ai/install | bash",
+        "linux": "curl -fsSL https://opencode.ai/install | bash"
+      },
+      "upgrade": {
+        "brew": "brew upgrade anomalyco/tap/opencode-v2 || brew upgrade opencode",
+        "macos": "curl -fsSL https://opencode.ai/install | bash",
+        "linux": "curl -fsSL https://opencode.ai/install | bash"
+      },
+      "uninstall": {
+        "brew": "brew uninstall opencode-v2 || brew uninstall opencode"
+      }
+    },
+    {
+      "name": "antigravity",
+      "check_cmd": "agy",
+      "description": "Google Antigravity CLI (agy)",
+      "required_by": ["orchestrator", "bounce-orchestration"],
+      "install": {
+        "brew": "brew install --cask antigravity-cli",
+        "macos": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        "linux": "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+      },
+      "upgrade": {
+        "brew": "brew upgrade --cask antigravity-cli",
+        "macos": "agy update || curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        "linux": "agy update || curl -fsSL https://antigravity.google/cli/install.sh | bash"
+      },
+      "uninstall": {
+        "brew": "brew uninstall --cask antigravity-cli"
+      }
+    },
+    {
+      "name": "openusage",
+      "check_cmd": "openusage",
+      "description": "OpenUsage CLI for live multi-provider quota checks",
+      "required_by": ["orchestrator", "bounce-orchestration"],
+      "install": {
+        "brew": "brew install janekbaraniewski/tap/openusage",
+        "macos": "curl -fsSL https://github.com/janekbaraniewski/openusage/releases/latest/download/install.sh | bash",
+        "linux": "curl -fsSL https://github.com/janekbaraniewski/openusage/releases/latest/download/install.sh | bash"
+      },
+      "upgrade": {
+        "brew": "brew upgrade openusage",
+        "macos": "curl -fsSL https://github.com/janekbaraniewski/openusage/releases/latest/download/install.sh | bash",
+        "linux": "curl -fsSL https://github.com/janekbaraniewski/openusage/releases/latest/download/install.sh | bash"
+      },
+      "uninstall": {
+        "brew": "brew uninstall openusage"
+      }
+    },
+    {
+      "name": "firecrawl-cli",
+      "check_cmd": "firecrawl",
+      "description": "Firecrawl CLI for web scraping, search, and crawling skills",
+      "required_by": ["firecrawl-cli", "firecrawl-workflows"],
+      "install": {
+        "npm": "npm install -g firecrawl-cli"
+      },
+      "upgrade": {
+        "npm": "npm install -g firecrawl-cli@latest"
+      },
+      "uninstall": {
+        "npm": "npm uninstall -g firecrawl-cli"
+      }
+    },
+    {
+      "name": "limrun-cli",
+      "check_cmd": "lim",
+      "description": "Limrun CLI for remote Xcode builds and iOS simulators",
+      "required_by": ["limrun-xcode"],
+      "install": {
+        "npm": "npm install -g lim"
+      },
+      "upgrade": {
+        "npm": "npm install -g lim@latest"
+      },
+      "uninstall": {
+        "npm": "npm uninstall -g lim"
+      }
+    }
+  ],
+  "external_skills": [
+    {
+      "name": "find-skills",
+      "type": "git",
+      "repo": "https://github.com/vercel-labs/skills.git",
+      "ref": "main",
+      "subpath": "skills/find-skills",
+      "mode": "single"
+    },
+    {
+      "name": "frontend-design",
+      "type": "git",
+      "repo": "https://github.com/anthropics/skills.git",
+      "ref": "main",
+      "subpath": "skills/frontend-design",
+      "mode": "single"
+    },
+    {
+      "name": "humanizer",
+      "type": "git",
+      "repo": "https://github.com/blader/humanizer.git",
+      "ref": "main",
+      "subpath": ".",
+      "mode": "single"
+    },
+    {
+      "name": "codehygiene",
+      "type": "git",
+      "repo": "https://github.com/brianbell-x/codehygiene.git",
+      "ref": "main",
+      "subpath": "codehygiene",
+      "mode": "single"
+    },
+    {
+      "name": "write-swift",
+      "type": "git",
+      "repo": "https://github.com/emilkowalski/skills.git",
+      "ref": "main",
+      "subpath": "skills/write-swift",
+      "mode": "single"
+    },
+    {
+      "name": "limrun-xcode",
+      "type": "git",
+      "repo": "https://github.com/limrun-inc/skills.git",
+      "ref": "main",
+      "subpath": "skills/limrun-xcode",
+      "mode": "single"
+    },
+    {
+      "name": "firecrawl-cli",
+      "type": "git",
+      "repo": "https://github.com/firecrawl/cli.git",
+      "ref": "main",
+      "subpath": "skills",
+      "mode": "collection"
+    },
+    {
+      "name": "firecrawl-workflows",
+      "type": "git",
+      "repo": "https://github.com/firecrawl/skills.git",
+      "ref": "main",
+      "subpath": "skills/workflows",
+      "mode": "collection"
+    },
+    {
+      "name": "rex",
+      "type": "command",
+      "check_cmd": "rex",
+      "install_cmd": "rex skill setup",
+      "missing_message": "Skill 'rex' was not installed because the 'rex' CLI is not installed on this machine."
+    }
+  ]
+}

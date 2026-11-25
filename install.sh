@@ -1,25 +1,46 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Install or uninstall all skills (orchestrator, bounce-orchestration) and
-# custom subagents globally for OpenCode (~/.config/opencode/) and/or
-# Antigravity (~/.gemini/config/).
+# Universal cross-platform Global Skills Hub installer (macOS + Linux).
+#
+# 1. Checks and installs missing skill dependencies declared in skills.json
+#    (e.g. opencode, agy, openusage, firecrawl-cli, lim) — skipping already-installed tools.
+# 2. Pulls external skills declared in skills.json into git-ignored .external-skills/,
+#    and runs CLI-based skill setups (e.g. `rex skill setup`, warning cleanly if missing).
+# 3. Symlinks all custom + external skills into global agent directories:
+#    - ~/.agents/skills/                   (universal canonical store: npx skills, Codex, Cursor, OpenCode)
+#    - ~/.config/opencode/skills/ + agents (OpenCode)
+#    - ~/.gemini/config/skills/   + agents (Antigravity App + agy CLI)
+#    - ~/.claude/skills/                   (Claude Code, auto-linked if ~/.claude exists or --include-claude)
 #
 # Usage:
-#   ./install.sh                          # Symlink into both OpenCode and Antigravity (default)
-#   ./install.sh --target opencode        # OpenCode only
-#   ./install.sh --target antigravity     # Antigravity (App + agy CLI) only
-#   ./install.sh --copy                   # Copy files instead of symlinking
-#   ./install.sh --uninstall              # Uninstall from selected target(s)
-#   ./install.sh --check-models           # List available OpenCode models to verify agent model IDs
+#   ./install.sh                          # Check deps + sync external skills + link all targets (default)
+#   ./install.sh --target opencode        # Only OpenCode (all|agents|opencode|antigravity|claude)
+#   ./install.sh --include-claude         # Also create/link ~/.claude/skills even if ~/.claude doesn't exist
+#   ./install.sh --skip-deps              # Skip dependency checks/installs
+#   ./install.sh --skip-external          # Link custom + already-cached external skills without fetching
+#   ./install.sh --offline-ok             # Do not fail if upstream git fetch cannot reach network
+#   ./install.sh --copy                   # Copy directories instead of symlinking
+#   ./install.sh --uninstall              # Remove hub-managed symlinks from selected target(s)
+#   ./install.sh --check-models           # List available OpenCode models to verify agents/orch-*.md
+#   ./install.sh --quiet                  # Minimal output (used by background sync)
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AGENTS_SKILLS_DIR="${HOME}/.agents/skills"
 OPENCODE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 ANTIGRAVITY_DIR="${HOME}/.gemini/config"
+CLAUDE_DIR="${HOME}/.claude"
 
 MODE="symlink"
 ACTION="install"
 TARGET="all"
+SKIP_DEPS=0
+SKIP_EXTERNAL=0
+OFFLINE_OK=0
+INCLUDE_CLAUDE=0
+QUIET=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -27,16 +48,24 @@ while [[ $# -gt 0 ]]; do
     --symlink) MODE="symlink"; shift ;;
     --uninstall) ACTION="uninstall"; shift ;;
     --check-models) ACTION="check-models"; shift ;;
+    --skip-deps) SKIP_DEPS=1; shift ;;
+    --skip-external) SKIP_EXTERNAL=1; shift ;;
+    --offline-ok) OFFLINE_OK=1; shift ;;
+    --include-claude) INCLUDE_CLAUDE=1; shift ;;
+    --quiet) QUIET=1; shift ;;
     --target)
       TARGET="${2:-}"
-      if [[ "$TARGET" != "all" && "$TARGET" != "opencode" && "$TARGET" != "antigravity" ]]; then
-        echo "Invalid --target '$TARGET'. Expected: all, opencode, or antigravity." >&2
-        exit 2
-      fi
+      case "$TARGET" in
+        all|agents|opencode|antigravity|claude) ;;
+        *)
+          echo "Invalid --target '$TARGET'. Expected: all, agents, opencode, antigravity, or claude." >&2
+          exit 2
+          ;;
+      esac
       shift 2
       ;;
     -h|--help)
-      sed -n '3,14p' "$0"
+      sed -n '4,27p' "$0"
       exit 0
       ;;
     *)
@@ -46,8 +75,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+log() {
+  [[ "$QUIET" -eq 0 ]] && echo "$@"
+}
+
 if [[ "$ACTION" == "check-models" ]]; then
-  export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
   if ! command -v opencode >/dev/null 2>&1; then
     echo "opencode CLI not found on PATH." >&2
     exit 1
@@ -57,71 +89,177 @@ if [[ "$ACTION" == "check-models" ]]; then
   exit 0
 fi
 
-install_pair() {
+# Collect target skill directories based on --target
+SKILL_TARGETS=()
+if [[ "$TARGET" == "all" || "$TARGET" == "agents" ]]; then
+  SKILL_TARGETS+=("$AGENTS_SKILLS_DIR")
+fi
+if [[ "$TARGET" == "all" || "$TARGET" == "opencode" ]]; then
+  SKILL_TARGETS+=("${OPENCODE_DIR}/skills")
+fi
+if [[ "$TARGET" == "all" || "$TARGET" == "antigravity" ]]; then
+  SKILL_TARGETS+=("${ANTIGRAVITY_DIR}/skills")
+fi
+if [[ "$TARGET" == "claude" ]] || [[ "$TARGET" == "all" && ( "$INCLUDE_CLAUDE" -eq 1 || -d "$CLAUDE_DIR" ) ]]; then
+  SKILL_TARGETS+=("${CLAUDE_DIR}/skills")
+fi
+
+# Remove symlinks in a target dir that point inside REPO_DIR (never touches unrelated user skills)
+prune_repo_links() {
+  local dir="$1"
+  local keep_list="${2:-}"
+  [[ -d "$dir" ]] || return 0
+  local entry name target
+  for entry in "$dir"/*; do
+    [[ -L "$entry" ]] || continue
+    target="$(readlink "$entry" || true)"
+    case "$target" in
+      "${REPO_DIR}/"*)
+        name="$(basename "$entry")"
+        if [[ -z "$keep_list" ]] || ! printf '%s\n' "$keep_list" | grep -Fxq "$name"; then
+          rm -f "$entry"
+        fi
+        ;;
+    esac
+  done
+}
+
+install_item() {
   local src="$1"
   local dst="$2"
-  rm -rf "$dst"
   if [[ "$MODE" == "symlink" ]]; then
+    if [[ -L "$dst" && "$(readlink "$dst")" == "$src" ]]; then
+      return 0
+    fi
+    rm -rf "$dst"
     ln -s "$src" "$dst"
   else
-    cp -R "$src" "$dst"
+    rm -rf "$dst"
+    cp -RL "$src" "$dst"
   fi
 }
 
 if [[ "$ACTION" == "uninstall" ]]; then
+  for dir in "${SKILL_TARGETS[@]}"; do
+    prune_repo_links "$dir" ""
+    log "Removed hub-managed skill links from ${dir}"
+  done
   if [[ "$TARGET" == "all" || "$TARGET" == "opencode" ]]; then
-    for skill_dir in "${REPO_DIR}"/skills/*/; do
-      skill_name="$(basename "$skill_dir")"
-      rm -rf "${OPENCODE_DIR}/skills/${skill_name}"
-    done
-    for agent_file in "${REPO_DIR}"/agents/orch-*.md; do
-      rm -f "${OPENCODE_DIR}/agents/$(basename "$agent_file")"
-    done
-    echo "Uninstalled skills and orch-* agents from OpenCode (${OPENCODE_DIR})."
+    prune_repo_links "${OPENCODE_DIR}/agents" ""
+    log "Removed hub-managed agents from ${OPENCODE_DIR}/agents"
   fi
   if [[ "$TARGET" == "all" || "$TARGET" == "antigravity" ]]; then
-    for skill_dir in "${REPO_DIR}"/skills/*/; do
-      skill_name="$(basename "$skill_dir")"
-      rm -rf "${ANTIGRAVITY_DIR}/skills/${skill_name}"
-    done
-    for agent_file in "${REPO_DIR}"/agents-antigravity/orch-*.md; do
-      rm -f "${ANTIGRAVITY_DIR}/agents/$(basename "$agent_file")"
-    done
-    echo "Uninstalled skills and orch-* agents from Antigravity (${ANTIGRAVITY_DIR})."
+    prune_repo_links "${ANTIGRAVITY_DIR}/agents" ""
+    log "Removed hub-managed agents from ${ANTIGRAVITY_DIR}/agents"
   fi
   exit 0
 fi
 
-for script_file in "${REPO_DIR}"/skills/*/scripts/*.sh; do
+# 1. Ensure helper scripts are executable
+for script_file in \
+  "${REPO_DIR}"/skills/*/scripts/*.sh \
+  "${REPO_DIR}"/skills/*/scripts/*.py \
+  "${REPO_DIR}"/scripts/*.py \
+  "${REPO_DIR}"/*.sh; do
   [[ -f "$script_file" ]] && chmod +x "$script_file"
 done
 
-if [[ "$TARGET" == "all" || "$TARGET" == "opencode" ]]; then
-  mkdir -p "${OPENCODE_DIR}/skills" "${OPENCODE_DIR}/agents"
+# 2. Check & install missing skill dependencies (skips anything already installed)
+if [[ "$SKIP_DEPS" -eq 0 && -f "${REPO_DIR}/skills.json" && -f "${REPO_DIR}/scripts/manage-deps.py" ]]; then
+  if command -v python3 >/dev/null 2>&1; then
+    DEP_ARGS=(--repo-root "$REPO_DIR" ensure)
+    [[ "$QUIET" -eq 1 ]] && DEP_ARGS+=(--quiet)
+    python3 "${REPO_DIR}/scripts/manage-deps.py" "${DEP_ARGS[@]}"
+  else
+    echo "[warn] python3 not found; skipping dependency checks." >&2
+  fi
+fi
+
+# 3. Fetch/update external skills & run CLI installers (e.g. rex skill setup)
+if [[ -f "${REPO_DIR}/skills.json" && -f "${REPO_DIR}/scripts/sync-external.py" ]]; then
+  SYNC_ARGS=(--repo-root "$REPO_DIR" sync)
+  [[ "$SKIP_EXTERNAL" -eq 1 ]] && SYNC_ARGS+=(--skip-fetch)
+  [[ "$OFFLINE_OK" -eq 1 ]] && SYNC_ARGS+=(--offline-ok)
+  [[ "$QUIET" -eq 1 ]] && SYNC_ARGS+=(--quiet)
+  if command -v python3 >/dev/null 2>&1; then
+    python3 "${REPO_DIR}/scripts/sync-external.py" "${SYNC_ARGS[@]}"
+  else
+    echo "[warn] python3 not found; skipping external skills sync from skills.json." >&2
+  fi
+fi
+
+# 4. Build list of all skills to link (custom skills/ take precedence over .external-skills/resolved/)
+SKILL_NAMES=()
+SKILL_PATHS=()
+
+if [[ -d "${REPO_DIR}/skills" ]]; then
   for skill_dir in "${REPO_DIR}"/skills/*/; do
+    [[ -f "${skill_dir}SKILL.md" ]] || continue
     skill_name="$(basename "$skill_dir")"
-    install_pair "${skill_dir%/}" "${OPENCODE_DIR}/skills/${skill_name}"
+    SKILL_NAMES+=("$skill_name")
+    SKILL_PATHS+=("${skill_dir%/}")
   done
+fi
+
+if [[ -d "${REPO_DIR}/.external-skills/resolved" ]]; then
+  for ext_entry in "${REPO_DIR}"/.external-skills/resolved/*; do
+    [[ -e "$ext_entry" ]] || continue
+    skill_name="$(basename "$ext_entry")"
+    if [[ -d "${REPO_DIR}/skills/${skill_name}" ]]; then
+      continue
+    fi
+    SKILL_NAMES+=("$skill_name")
+    SKILL_PATHS+=("$ext_entry")
+  done
+fi
+
+KEEP_NAMES="$(printf '%s\n' "${SKILL_NAMES[@]:-}")"
+
+# 5. Link skills into every selected global agent directory & prune removed skills
+for dir in "${SKILL_TARGETS[@]}"; do
+  mkdir -p "$dir"
+  prune_repo_links "$dir" "$KEEP_NAMES"
+  for i in "${!SKILL_NAMES[@]}"; do
+    install_item "${SKILL_PATHS[$i]}" "${dir}/${SKILL_NAMES[$i]}"
+  done
+  log "Linked ${#SKILL_NAMES[@]} skills (${MODE}) -> ${dir}"
+done
+
+# 6. Link OpenCode & Antigravity custom subagents
+if [[ "$TARGET" == "all" || "$TARGET" == "opencode" ]]; then
+  mkdir -p "${OPENCODE_DIR}/agents"
+  OPENCODE_AGENTS=()
   for agent_file in "${REPO_DIR}"/agents/orch-*.md; do
-    install_pair "$agent_file" "${OPENCODE_DIR}/agents/$(basename "$agent_file")"
+    [[ -f "$agent_file" ]] || continue
+    name="$(basename "$agent_file")"
+    OPENCODE_AGENTS+=("$name")
+    install_item "$agent_file" "${OPENCODE_DIR}/agents/${name}"
   done
-  echo "Installed OpenCode (${MODE}) -> ${OPENCODE_DIR}/skills/{orchestrator,bounce-orchestration} + agents/orch-*.md"
+  prune_repo_links "${OPENCODE_DIR}/agents" "$(printf '%s\n' "${OPENCODE_AGENTS[@]:-}")"
+  log "Linked ${#OPENCODE_AGENTS[@]} OpenCode agents (${MODE}) -> ${OPENCODE_DIR}/agents"
 fi
 
 if [[ "$TARGET" == "all" || "$TARGET" == "antigravity" ]]; then
-  mkdir -p "${ANTIGRAVITY_DIR}/skills" "${ANTIGRAVITY_DIR}/agents"
-  for skill_dir in "${REPO_DIR}"/skills/*/; do
-    skill_name="$(basename "$skill_dir")"
-    install_pair "${skill_dir%/}" "${ANTIGRAVITY_DIR}/skills/${skill_name}"
-  done
+  mkdir -p "${ANTIGRAVITY_DIR}/agents"
+  AGY_AGENTS=()
   for agent_file in "${REPO_DIR}"/agents-antigravity/orch-*.md; do
-    install_pair "$agent_file" "${ANTIGRAVITY_DIR}/agents/$(basename "$agent_file")"
+    [[ -f "$agent_file" ]] || continue
+    name="$(basename "$agent_file")"
+    AGY_AGENTS+=("$name")
+    install_item "$agent_file" "${ANTIGRAVITY_DIR}/agents/${name}"
   done
-  echo "Installed Antigravity (${MODE}) -> ${ANTIGRAVITY_DIR}/skills/{orchestrator,bounce-orchestration} + agents/orch-*.md"
+  prune_repo_links "${ANTIGRAVITY_DIR}/agents" "$(printf '%s\n' "${AGY_AGENTS[@]:-}")"
+  log "Linked ${#AGY_AGENTS[@]} Antigravity agents (${MODE}) -> ${ANTIGRAVITY_DIR}/agents"
 fi
 
-echo ""
-echo "Next steps:"
-echo "  1. Run './install.sh --check-models' to verify your exact OpenCode provider/model IDs in agents/orch-*.md."
-echo "  2. In OpenCode, invoke explicitly with '@orchestrator' or '@bounce-orchestration'."
-echo "  3. In Antigravity (App or agy CLI), invoke explicitly with '/orchestrator' or '/bounce-orchestration'."
+if [[ "$QUIET" -eq 0 ]]; then
+  echo ""
+  echo "Global skills hub installed (${#SKILL_NAMES[@]} skills linked)."
+  echo "Manage skills & dependencies anytime with:"
+  echo "  ./skills-ctl.sh list"
+  echo "  ./skills-ctl.sh deps"
+  echo "  ./skills-ctl.sh add <name> <git-url> [--subpath <path>] [--collection]"
+  echo "  ./skills-ctl.sh remove <name>"
+  echo "  ./skills-ctl.sh new <name>"
+  echo "  ./setup-autosync.sh --install   # 5-hour sync + weekly full update"
+fi

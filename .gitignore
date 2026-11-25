@@ -1,4 +1,5 @@
 .DS_Store
 .opencode-orch/
+.external-skills/
 *.log
 *.tmp

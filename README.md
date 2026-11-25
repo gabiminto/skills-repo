@@ -1,101 +1,131 @@
-# OpenCode & Antigravity Orchestrator Skills
+# Global Agent Skills Hub (macOS + Linux)
 
-A lean, hybrid multi-agent orchestration suite and custom subagent pack for both [OpenCode V2](https://opencode.ai/docs/skills/) and [Google Antigravity](https://antigravity.google/docs/customization-discovery/) (App + `agy` CLI), with native **Rex terminal pane** visibility and a live **Progress Update Server**.
+A cross-platform global skills repository, dependency manager, and low-power sync toolkit for **OpenCode V2**, **Google Antigravity** (App + `agy` CLI), **Codex**, **Cursor**, **Claude Code**, and any agent reading `~/.agents/skills/`.
 
-## Included Skills
+- **Custom / local skills** live in `skills/` and are committed to this repository.
+- **Third-party upstream skills** are declared in `skills.json` and fetched into a git-ignored local cache (`.external-skills/`) so upstream repos stay out of your git history.
+- **Skill dependencies** (`opencode`, `agy`, `openusage`, `firecrawl-cli`, `lim`) are declared in `skills.json`, checked before installing, delta-synced on changes, and upgraded weekly.
+- **CLI-installed skills** (such as `rex` via `rex skill setup`) are triggered automatically during install, with a clean warning if the CLI isn't installed on a machine.
+- **Low-power auto-sync** (`setup-autosync.sh`) schedules both a **5-hour delta sync** (`sync-skills.sh`) and a **weekly full update** (`weekly-update.sh`) with zero resident daemon.
 
-1. **`orchestrator`** (`@orchestrator` / `/orchestrator`) — Interactive plan-first multi-agent orchestration:
-   - Checks live quota via `agy -p /usage` and [OpenUsage CLI](https://github.com/janekbaraniewski/openusage) (`--source daemon`).
-   - Routes tasks by **intent category** (`quick`, `visual-engineering`, `standard`, `deep`, `review`) with automatic quota fallback chains across **GPT-6.2 Sol**, **GPT-6.2 Astra**, **Claude Sonnet 5.5**, and **Gemini 4 Hydrogen**.
-   - Opens visible, labeled **Rex panes** for each spawned agent (**OpenCode** for GPT/Anthropic agents, **Antigravity CLI** for Google Gemini agents) plus a dedicated **Progress Update Server** Rex pane.
-   - Coordinates 2-3 disjoint parallel workers via self-contained **briefs**, a compaction-safe **ledger**, and an append-only **message board**, with clean-context review, reviewer-only closure, and clean wind-down to `handoff.md`.
-2. **`bounce-orchestration`** (`@bounce-orchestration` / `/bounce-orchestration`) — Unattended multi-provider bounce loop:
-   - Always confirms an explicit **end time (`cutoff`)** and scope before launching.
-   - Generates a locked Python supervisor (`run.py`) that alternates bounded waves in visible **Rex panes** between **Antigravity CLI (`agy`)** for Google Gemini and **OpenCode (`opencode run`)** for GPT-6.2 Sol based on live quota.
-   - Auto-launches the **Progress Update Server** Rex pane (default port `8765`) displaying live usage bars, activation timers, wave metrics, `handoff.md` / `ledger.md` / `message-board.md`, and live buttons/date-picker to adjust the bounce end time without restarting the supervisor.
-   - Includes a no-progress `HALF_OPEN` circuit breaker, periodic cross-provider review waves, exponential backoff, a git safety backup ref, and `--wait-for-sol-80` handoff.
+## Quick Start
+
+```bash
+# 1. Check/install missing dependencies + fetch upstream skills + symlink into all global agent directories
+./install.sh
+
+# 2. Enable 5-hour delta sync + weekly full update (macOS + Linux crontab)
+./setup-autosync.sh --install
+```
+
+### Global Directories Linked
+
+| Target | Path | Agents |
+| :--- | :--- | :--- |
+| Universal | `~/.agents/skills/` | `npx skills`, Codex, Cursor, OpenCode, compatible agents |
+| OpenCode | `~/.config/opencode/skills/` + `agents/` | [OpenCode V2](https://opencode.ai/docs/skills/) |
+| Antigravity | `~/.gemini/config/skills/` + `agents/` | [Google Antigravity](https://antigravity.google/docs/customization-discovery/) (App + `agy` CLI) |
+| Claude Code | `~/.claude/skills/` | Auto-linked if `~/.claude` exists (or pass `--include-claude`) |
+
+Removing a skill from `skills.json` or `skills/` automatically prunes its stale symlinks from those directories without touching unrelated user skills.
+
+## Managing Skills & Dependencies (`skills-ctl.sh`)
+
+```bash
+# List custom skills, external upstream skills, and dependency status
+./skills-ctl.sh list
+./skills-ctl.sh deps
+
+# Add a single upstream skill or multi-skill collection
+./skills-ctl.sh add my-skill https://github.com/org/repo.git --subpath skills/my-skill
+./skills-ctl.sh add my-pack https://github.com/org/repo.git --subpath skills --collection
+
+# Add a CLI-installed skill (warns cleanly if binary is absent)
+./skills-ctl.sh add-cmd rex --check rex --cmd "rex skill setup"
+
+# Remove an external skill (or pass --custom to remove a custom skill in skills/)
+./skills-ctl.sh remove my-skill
+./skills-ctl.sh remove my-custom-skill --custom
+
+# Scaffold a new custom skill under skills/<name>/SKILL.md and link it globally
+./skills-ctl.sh new my-workflow --description "Short trigger description"
+
+# Add or remove a tracked CLI dependency
+./skills-ctl.sh add-dep my-tool --check mytool --brew mytool --for "my-skill"
+./skills-ctl.sh remove-dep my-tool
+
+# Run 5-hour delta sync or weekly full upgrade immediately
+./skills-ctl.sh update
+./skills-ctl.sh upgrade-all
+```
+
+## Dependencies & Two-Tier Low-Power Sync
+
+### Tracked Dependencies (`skills.json -> dependencies`)
+- **`opencode`** ([OpenCode V2](https://github.com/anomalyco/opencode)) — required by `orchestrator`, `bounce-orchestration`
+- **`antigravity` (`agy`)** ([Google Antigravity CLI](https://antigravity.google/docs/install/)) — required by `orchestrator`, `bounce-orchestration`
+- **`openusage`** ([OpenUsage CLI](https://github.com/janekbaraniewski/openusage)) — required by `orchestrator`, `bounce-orchestration`
+- **`firecrawl-cli` (`firecrawl`)** ([Firecrawl CLI](https://github.com/firecrawl/cli)) — required by `firecrawl-cli`, `firecrawl-workflows`
+- **`limrun-cli` (`lim`)** — required by `limrun-xcode`
+
+`install.sh` checks `command -v` / `which` for each dependency **before** installing so already-installed tools are skipped. Local tracking state lives in `~/.local/state/skills-hub/deps-state.json`. If you remove a dependency from `skills.json`, it is only uninstalled automatically if it was originally installed by this hub (pre-existing system tools are left untouched).
+
+### 1. Every 5 Hours (`sync-skills.sh` — Ultra-Low-Power Delta Sync)
+- Runs under `nice -n 19` (and `ionice -c 3` on Linux) with an atomic lockfile.
+- Auto-registers the weekly update job if it isn't already scheduled.
+- Pulls this hub repo (`git pull --ff-only`, skipping safely if your working tree has local edits).
+- **Delta-only dependency check:** compares `skills.json` against `deps-state.json` and **only** installs newly added dependencies or removes dropped ones — it never re-verifies unchanged dependencies every 5 hours.
+- Refreshes upstream external skills (`git fetch --depth 1`) and re-links globals only if something changed.
+
+### 2. Weekly Full Update (`weekly-update.sh` — Sundays 03:00)
+- Upgrades all currently installed tracked dependencies (`brew upgrade` / `npm install -g ...@latest` / official CLI updaters).
+- Runs a full `sync-skills.sh --force` to update the hub repo, all upstream external skills, CLI skill setups (like `rex skill setup`), and global symlinks.
+
+```bash
+./setup-autosync.sh --install             # 5-hour + weekly crontab jobs (macOS & Linux)
+./setup-autosync.sh --install --launchd   # Optional macOS LaunchAgents (Background + LowPriorityIO)
+./setup-autosync.sh --status              # Check both schedules + recent logs
+./setup-autosync.sh --uninstall           # Remove both schedules
+```
+
+Logs are capped at 200 lines in `~/.local/state/skills-hub/sync.log` and `~/.local/state/skills-hub/weekly-update.log`.
+
+## Included Custom & Local Skills (`skills/`)
+
+1. **`orchestrator`** (`@orchestrator` / `/orchestrator`) — Explicit-invoke interactive multi-agent orchestration with live `agy` + `openusage` quota routing, visible **Rex panes**, and the **Progress Update Server** telemetry dashboard (default port `8765`, with automatic private [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) HTTPS).
+2. **`bounce-orchestration`** (`@bounce-orchestration` / `/bounce-orchestration`) — Explicit-invoke unattended bounce loop with explicit end-time (`cutoff`), live cutoff editor in the Progress Update Server, `HALF_OPEN` circuit breaker, periodic cross-provider review waves, and git safety backup ref.
+3. **`amphetamine`** — Local macOS `amphetamine` CLI keep-awake skill.
+4. **`yab-browser`** — Local Yab Mac browser automation skill.
+
+## Tracked Upstream Skills (`skills.json -> external_skills`)
+
+- **Git upstreams:** `find-skills` (`vercel-labs/skills`), `frontend-design` (`anthropics/skills`), `humanizer` (`blader/humanizer`), `codehygiene` (`brianbell-x/codehygiene`), `write-swift` (`emilkowalski/skills`), `limrun-xcode` (`limrun-inc/skills`), `firecrawl-cli` (`firecrawl/cli`), and `firecrawl-workflows` (`firecrawl/skills`).
+- **CLI-installed:** `rex` (runs `rex skill setup`; if `rex` is not installed, prints a warning and continues).
 
 ## Repository Layout
 
 ```text
 .
-├── install.sh                                   # Global installer (--target all|opencode|antigravity)
-├── agents/                                      # OpenCode V2 subagents (~/.config/opencode/agents/)
-│   ├── orch-sol.md                              # GPT-6.2 Sol everyday worker
-│   ├── orch-astra.md                            # GPT-6.2 Astra architecture & hard-bug worker
-│   ├── orch-sonnet.md                           # Claude Sonnet 5.5 multi-file worker
-│   ├── orch-reviewer.md                         # Independent read-only spec & code reviewer
-│   └── orch-hydrogen.md                         # Bridge subagent invoking agy CLI (Gemini 4 Hydrogen)
-├── agents-antigravity/                          # Antigravity subagents (~/.gemini/config/agents/)
-│   ├── orch-hydrogen.md                         # Native Antigravity worker
-│   ├── orch-reviewer.md                         # Independent read-only reviewer (commandExecutionPolicy: off)
-│   └── orch-opencode.md                         # Bridge subagent invoking opencode run headlessly
-└── skills/
-    ├── orchestrator/                            # Interactive hybrid orchestrator (explicit-invoke only)
-    │   ├── SKILL.md
-    │   ├── references/
-    │   │   ├── model-routing.md                 # Category fallback chains & model strengths
-    │   │   ├── templates.md                     # Ledger, message board, brief, report, decision brief, handoff
-    │   │   └── wind-down.md                     # Clean stop & handoff protocol
-    │   └── scripts/
-    │       ├── check-usage.sh                   # Queries agy -p /usage + openusage export (--source daemon)
-    │       ├── init-workspace.sh                # Creates .opencode-orch/<run-id>/
-    │       ├── progress-server.py               # Live web dashboard (usage, timers, progress, live cutoff editor)
-    │       ├── start-progress-server.sh         # Launches progress-server.py in a dedicated Rex pane
-    │       ├── run-in-rex.sh                    # Reusable Rex pane runner (--focus=false --keep-open --wait)
-    │       ├── run-agy.sh                       # Headless agy wrapper (auto-opens Antigravity Rex pane)
-    │       └── run-opencode.sh                  # Headless opencode run wrapper (auto-opens OpenCode Rex pane)
-    └── bounce-orchestration/                    # Unattended overnight bounce loop (explicit-invoke only)
-        ├── SKILL.md
-        ├── references/
-        │   ├── provider-config.md               # Provider quota semantics & adding new routes
-        │   └── handoff-template.md              # Cross-provider bounce handoff template
-        └── scripts/
-            └── generate-supervisor.sh           # Generates run.py, .env, cutoff, and run scaffolding
+├── install.sh                   # Universal cross-platform installer (deps + skills + global links)
+├── skills-ctl.sh                # Add, remove, scaffold, list, and update skills & dependencies
+├── sync-skills.sh               # Low-power 5-hour delta sync (auto-ensures weekly update)
+├── weekly-update.sh             # Weekly full upgrade of dependencies + skills
+├── setup-autosync.sh            # Cross-platform crontab / LaunchAgent scheduler
+├── skills.json                  # Declarative manifest of dependencies + upstream skills
+├── scripts/
+│   ├── manage-deps.py           # Cross-platform dependency checker, delta-syncer & upgrader
+│   └── sync-external.py         # Zero-dependency upstream git & CLI skill fetcher
+├── agents/                      # OpenCode V2 subagents (orch-*.md)
+├── agents-antigravity/          # Antigravity subagents (orch-*.md)
+└── skills/                      # Committed custom & local-only skills
+    ├── orchestrator/
+    ├── bounce-orchestration/
+    ├── amphetamine/
+    └── yab-browser/
 ```
 
-## Install
-
-```bash
-chmod +x install.sh
-./install.sh                    # Symlink both skills & subagents into OpenCode and Antigravity
-# Or target one tool:
-./install.sh --target opencode
-./install.sh --target antigravity
-```
-
-- **OpenCode:** installs to `~/.config/opencode/skills/{orchestrator,bounce-orchestration}` and `~/.config/opencode/agents/orch-*.md`.
-- **Antigravity (App + `agy` CLI):** installs to `~/.gemini/config/skills/{orchestrator,bounce-orchestration}` and `~/.gemini/config/agents/orch-*.md`.
-
-### Verify Your OpenCode Model IDs
-
-OpenCode provider prefixes depend on how you authenticated (for example `openai/...`, `anthropic/...`, `opencode/...`, or `github-copilot/...`). Run:
+## Verify OpenCode Model IDs
 
 ```bash
 ./install.sh --check-models
 ```
-
-If your provider prefixes differ, update the `model:` line in `agents/orch-sol.md`, `agents/orch-astra.md`, `agents/orch-sonnet.md`, and `agents/orch-reviewer.md`.
-
-## Usage
-
-Both skills set `disable-model-invocation: true` and `metadata.opencode/autoinvoke: false` so normal sessions stay lightweight:
-
-- **Interactive orchestration:** `@orchestrator <goal>` (OpenCode) or `/orchestrator <goal>` (Antigravity).
-- **Overnight bounce loop:** `@bounce-orchestration <goal>` (OpenCode) or `/bounce-orchestration <goal>` (Antigravity) — the agent will confirm your end time (`cutoff`) and scope before generating and launching `run.py`.
-- **Progress dashboard:** Open the URL saved in `.opencode-orch/<run-id>/progress-url.txt` (default port `8765`) to monitor usage limits, activation timers, live progress, and adjust the end time on the fly.
-- **Resume from handoff:** `@orchestrator Resume from .opencode-orch/<run-id>/handoff.md and .opencode-orch/<run-id>/ledger.md`.
-
-## Category Routing Summary
-
-| Category | Primary -> Fallbacks | Typical Work |
-| :--- | :--- | :--- |
-| `quick` | [GPT-6.2 Sol](https://developers.openai.com/api/docs/models) -> Gemini 4 Hydrogen (`medium`) -> Claude Sonnet 5.5 | Everyday coding, unit tests, boilerplate, small fixes |
-| `visual-engineering` | [Gemini 4 Hydrogen](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/) (`high`) -> Claude Sonnet 5.5 -> GPT-6.2 Sol | Frontend UI, styling, interactive prototyping |
-| `standard` | [Claude Sonnet 5.5](https://opencode.ai/console/models) -> GPT-6.2 Sol -> Gemini 4 Hydrogen (`high`) | Multi-file features, spec-strict edits, refactors |
-| `deep` | [GPT-6.2 Astra](https://developers.openai.com/api/docs/models) -> Claude Sonnet 5.5 -> Gemini 4 Hydrogen (`xhigh`) | Architecture, hard debugging, security/concurrency, plan gap-checks |
-| `review` | `orch-reviewer` (read-only) -> GPT-6.2 Astra -> GPT-6.2 Sol | Cross-family spec compliance & regression checks |
-
-### Enabling Gemini 4 Neon Later
-
-[Gemini 4 Neon](https://antigravity.google/blog/gemini-4-neon-in-google-antigravity/) is currently guarded off in `skills/orchestrator/scripts/run-agy.sh` and marked unavailable in `skills/orchestrator/references/model-routing.md`. Once `agy models` exposes `gemini-4-neon-*` on your account, remove the guard in `run-agy.sh` and add Neon to the `standard` / `deep` fallback chains.
