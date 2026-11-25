@@ -38,7 +38,59 @@ USAGE_LOCK = threading.Lock()
 SERVER_META: dict = {
     "local_url": None,
     "tailscale_url": None,
+    "verbose": True,
+    "log_http": False,
 }
+
+
+def cli_log(tag: str, message: str) -> None:
+    """Print a clean, timestamped telemetry line to the CLI/Rex pane."""
+    if not SERVER_META.get("verbose", True):
+        return
+    ts = dt.datetime.now().strftime("%H:%M:%S")
+    print(f"[{ts}] [{tag:<6}] {message}", flush=True)
+
+
+def fmt_duration_short(sec: int | None) -> str:
+    if sec is None:
+        return "n/a"
+    sign = "-" if sec < 0 else ""
+    sec = abs(sec)
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{sign}{h}h {m:02d}m {s:02d}s" if h else f"{sign}{m}m {s:02d}s"
+
+
+def summarize_usage(agy_data: dict, ou_data: dict) -> str:
+    parts: list[str] = []
+    if agy_data.get("status") == "ok" and isinstance(agy_data.get("groups"), list):
+        buckets = []
+        for g in agy_data["groups"]:
+            gname = g.get("name") or "pool"
+            for b in g.get("buckets", []):
+                pct = int(round((b.get("remaining_fraction") or 0) * 100))
+                win = b.get("window") or b.get("label") or "bucket"
+                rst = f" reset {b['reset_time']}" if b.get("reset_time") else ""
+                buckets.append(f"{gname}/{win}={pct}%{rst}")
+        parts.append("Antigravity: " + (", ".join(buckets) if buckets else "ok (no buckets)"))
+    else:
+        reason = f" ({agy_data['reason']})" if agy_data.get("reason") else ""
+        parts.append(f"Antigravity: {agy_data.get('status', 'n/a')}{reason}")
+
+    if ou_data.get("status") == "ok" and isinstance(ou_data.get("snapshots"), list):
+        snaps = []
+        for s in ou_data["snapshots"]:
+            m = s.get("metrics") or {}
+            p = m.get("rate_limit_primary", {}).get("remaining")
+            sec = m.get("rate_limit_secondary", {}).get("remaining")
+            if p is not None or sec is not None:
+                snaps.append(f"{s.get('provider_id', 'provider')} 5h={p if p is not None else '?'}% 7d={sec if sec is not None else '?'}%")
+        parts.append("OpenUsage: " + (", ".join(snaps) if snaps else "ok (no limits)"))
+    else:
+        reason = f" ({ou_data['reason']})" if ou_data.get("reason") else ""
+        parts.append(f"OpenUsage: {ou_data.get('status', 'n/a')}{reason}")
+
+    return " | ".join(parts)
 
 
 def read_text_safe(path: Path, max_bytes: int = 32000) -> str:
@@ -110,10 +162,71 @@ def poll_usage_once() -> None:
         USAGE_CACHE["antigravity"] = agy_data
         USAGE_CACHE["openusage"] = ou_data
 
+    cli_log("usage", summarize_usage(agy_data, ou_data))
+
 
 def usage_poller_loop(interval_s: int = 60) -> None:
     while True:
         poll_usage_once()
+        time.sleep(interval_s)
+
+
+def state_watcher_loop(run_dir: Path, interval_s: int = 5) -> None:
+    """Watch status.json, metrics.jsonl, and run flags and emit live CLI telemetry on changes."""
+    last_state_sig: tuple | None = None
+    last_wave_count = len(read_jsonl_safe(run_dir / "metrics.jsonl", limit=200))
+    last_flags: tuple[bool, bool, bool] | None = None
+
+    while True:
+        status = read_json_safe(run_dir / "status.json")
+        cutoff = get_cutoff_info(run_dir)
+        state_sig = (
+            status.get("state"),
+            status.get("provider"),
+            status.get("mode"),
+            status.get("waves"),
+            status.get("sleep_s"),
+            status.get("no_progress_streak"),
+            status.get("head"),
+        )
+        if state_sig != last_state_sig:
+            if any(v is not None for v in state_sig):
+                st = status.get("state") or "unknown"
+                prov = f" provider={status['provider']}" if status.get("provider") else ""
+                mode = f" mode={status['mode']}" if status.get("mode") else ""
+                waves = f" waves={status['waves']}" if status.get("waves") is not None else ""
+                sleep_s = f" next_poll={fmt_duration_short(status['sleep_s'])}" if status.get("sleep_s") else ""
+                head = f" head={status['head']}" if status.get("head") else ""
+                rem = f" cutoff_left={fmt_duration_short(cutoff['remaining_seconds'])}" if cutoff.get("exists") else ""
+                cli_log("state", f"{st}{prov}{mode}{waves}{sleep_s}{head}{rem}")
+            last_state_sig = state_sig
+
+        metrics = read_jsonl_safe(run_dir / "metrics.jsonl", limit=200)
+        if len(metrics) > last_wave_count:
+            for w in metrics[last_wave_count:]:
+                outcome = "OK" if w.get("success") else "FAIL"
+                prog = "yes" if w.get("progress") else "no"
+                cli_log(
+                    "wave",
+                    f"#{w.get('wave')} {w.get('provider')} [{w.get('mode')}] "
+                    f"result={outcome} progress={prog} duration={w.get('duration_s')}s head={w.get('head', 'n/a')}"
+                )
+            last_wave_count = len(metrics)
+
+        flags = (
+            (run_dir / "complete").exists(),
+            (run_dir / "handoff-requested").exists(),
+            (run_dir / "resume-now").exists(),
+        )
+        if last_flags is not None and flags != last_flags:
+            if flags[0] and not last_flags[0]:
+                cli_log("flag", "Run marked COMPLETE (complete file detected).")
+            if flags[1] and not last_flags[1]:
+                cli_log("flag", "Handoff requested (handoff-requested file detected).")
+            if flags[2] and not last_flags[2]:
+                cli_log("flag", "Immediate handoff signaled (resume-now file detected).")
+        last_flags = flags
+
         time.sleep(interval_s)
 
 
@@ -890,7 +1003,8 @@ setInterval(fetchState, 5000);
 def make_handler(run_dir: Path):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
-            return  # Keep the Rex pane clean
+            if SERVER_META.get("log_http"):
+                cli_log("http", f"{self.address_string()} - {fmt % args}")
 
         def _send(self, code: int, body: bytes, content_type: str):
             self.send_response(code)
@@ -902,6 +1016,7 @@ def make_handler(run_dir: Path):
         def do_GET(self):
             path = urlparse(self.path).path
             if path in ("/", "/index.html"):
+                cli_log("http", f"Dashboard opened by {self.address_string()}")
                 self._send(200, DASHBOARD_HTML.encode("utf-8"), "text/html; charset=utf-8")
             elif path == "/api/state":
                 payload = json.dumps(build_state_payload(run_dir)).encode("utf-8")
@@ -926,13 +1041,17 @@ def make_handler(run_dir: Path):
                         new_cutoff_iso=body.get("cutoff"),
                         delta_minutes=body.get("delta_minutes"),
                     )
+                    cli_log("cutoff", f"Updated -> {info.get('cutoff')} (remaining {fmt_duration_short(info.get('remaining_seconds'))})")
                     self._send(200, json.dumps(info).encode("utf-8"), "application/json")
                 except (ValueError, OSError) as exc:
+                    cli_log("cutoff", f"Update rejected: {exc}")
                     self._send(400, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
             elif path == "/api/resume-now":
                 (run_dir / "resume-now").touch()
+                cli_log("action", f"resume-now triggered by {self.address_string()}")
                 self._send(200, b'{"ok":true}', "application/json")
             elif path == "/api/refresh-usage":
+                cli_log("action", f"Manual quota refresh requested by {self.address_string()}")
                 threading.Thread(target=poll_usage_once, daemon=True).start()
                 self._send(202, b'{"ok":true}', "application/json")
             else:
@@ -970,7 +1089,7 @@ def start_tailscale_serve(port: int, mode: str) -> tuple[str | None, str | None]
     ts_bin = find_tailscale()
     if not ts_bin:
         if mode == "on":
-            print("Tailscale: CLI not found; serving locally only.", flush=True)
+            cli_log("tailsc", "CLI not found; serving locally only.")
         return None, None
 
     try:
@@ -981,7 +1100,7 @@ def start_tailscale_serve(port: int, mode: str) -> tuple[str | None, str | None]
         status_data = json.loads(status_raw)
         if status_data.get("BackendState") != "Running":
             if mode == "on":
-                print("Tailscale: not connected; serving locally only.", flush=True)
+                cli_log("tailsc", "Tailscale is not connected; serving locally only.")
             return None, None
         dns_name = (status_data.get("Self", {}).get("DNSName") or "").rstrip(".")
     except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
@@ -997,10 +1116,10 @@ def start_tailscale_serve(port: int, mode: str) -> tuple[str | None, str | None]
         return ts_url, ts_bin
     except (OSError, subprocess.SubprocessError) as exc:
         err_text = getattr(exc, "stderr", "") or str(exc)
-        print(
+        cli_log(
+            "tailsc",
             f"Tailscale Serve unavailable ({err_text.strip() or type(exc).__name__}); "
-            "enable HTTPS Certificates in Tailscale DNS settings, or run with --no-tailscale.",
-            flush=True
+            "enable HTTPS Certificates in Tailscale DNS settings, or run with --no-tailscale."
         )
         return None, None
 
@@ -1027,8 +1146,14 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--poll-seconds", type=int, default=60)
+    parser.add_argument("--watch-seconds", type=int, default=5)
     parser.add_argument("--tailscale", choices=("auto", "on", "off"), default="auto")
+    parser.add_argument("--quiet", action="store_true", help="Suppress periodic CLI telemetry logs")
+    parser.add_argument("--log-http", action="store_true", help="Also log every HTTP request including /api/state")
     args = parser.parse_args()
+
+    SERVER_META["verbose"] = not args.quiet
+    SERVER_META["log_http"] = args.log_http
 
     run_dir = Path(args.run_dir).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -1056,23 +1181,35 @@ def main() -> None:
         url_lines.append(ts_url)
     (run_dir / "progress-url.txt").write_text("\n".join(url_lines) + "\n")
 
-    threading.Thread(target=usage_poller_loop, args=(args.poll_seconds,), daemon=True).start()
+    cutoff_info = get_cutoff_info(run_dir)
+    cutoff_str = (
+        f"{cutoff_info['cutoff']} ({fmt_duration_short(cutoff_info['remaining_seconds'])} left)"
+        if cutoff_info.get("exists") else "not set"
+    )
 
     print("=== Orchestrator Progress Server ===", flush=True)
+    print(f"Run ID    : {run_dir.name}", flush=True)
     print(f"Run Dir   : {run_dir}", flush=True)
     print(f"Local URL : {local_url}", flush=True)
     if ts_url:
         print(f"Tailscale : {ts_url} (private tailnet HTTPS)", flush=True)
-    print("Features  : live usage limits, activation timers, progress report, live cutoff editor", flush=True)
-    print("Press Ctrl+C to stop.", flush=True)
+    else:
+        print(f"Tailscale : inactive (mode={args.tailscale})", flush=True)
+    print(f"Cutoff    : {cutoff_str}", flush=True)
+    print(f"Polling   : quotas every {args.poll_seconds}s | state/waves every {args.watch_seconds}s", flush=True)
+    print("Press Ctrl+C to stop.\n", flush=True)
+
+    threading.Thread(target=usage_poller_loop, args=(args.poll_seconds,), daemon=True).start()
+    threading.Thread(target=state_watcher_loop, args=(run_dir, args.watch_seconds), daemon=True).start()
 
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nProgress server stopped.", flush=True)
+        cli_log("server", "Shutting down progress server...")
     finally:
         server.server_close()
         stop_tailscale_serve(ts_bin, port)
+        cli_log("server", "Stopped cleanly.")
 
 
 if __name__ == "__main__":

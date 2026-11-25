@@ -79,8 +79,8 @@ else
   nohup python3 "$SERVER_PY" --run-dir "$RUN_DIR_ABS" --port "$PORT" --tailscale "$TAILSCALE_MODE" > "${RUN_DIR_ABS}/progress-server.log" 2>&1 &
 fi
 
-# Wait briefly for progress-url.txt to appear
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+# Wait up to 5s for progress-url.txt (allows Tailscale Serve handshake to finish)
+for _ in $(seq 1 25); do
   if [[ -f "${RUN_DIR_ABS}/progress-url.txt" ]]; then
     cat "${RUN_DIR_ABS}/progress-url.txt"
     exit 0

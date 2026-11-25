@@ -265,6 +265,24 @@ def cmd_sync_delta(args: argparse.Namespace) -> int:
     return 0
 
 
+def is_brew_installed(upgrade_cmd: str) -> bool:
+    """Return True if any formula/cask referenced in a brew upgrade command is installed via brew."""
+    if shutil.which("brew") is None:
+        return False
+    is_cask = "--cask" in upgrade_cmd
+    tokens = [
+        t for t in upgrade_cmd.replace("||", " ").split()
+        if not t.startswith("-") and t not in ("brew", "upgrade")
+    ]
+    for pkg in tokens:
+        short = pkg.split("/")[-1]
+        check = ["brew", "list", "--cask", "--versions", short] if is_cask else ["brew", "list", "--versions", short]
+        res = subprocess.run(check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+        if res.returncode == 0:
+            return True
+    return False
+
+
 def cmd_upgrade_all(args: argparse.Namespace) -> int:
     """Weekly full upgrade of all installed dependencies."""
     repo_root = Path(args.repo_root).resolve()
@@ -290,10 +308,15 @@ def cmd_upgrade_all(args: argparse.Namespace) -> int:
                 print(f"[skip] dep '{name}' ({check_cmd}) not installed; skipping upgrade.")
             continue
 
+        upgrade_map = dict(dep.get("upgrade", {}))
+        # Avoid calling `brew upgrade` for tools originally installed via curl/manual installer
+        if "brew" in upgrade_map and len(upgrade_map) > 1 and not is_brew_installed(upgrade_map["brew"]):
+            upgrade_map.pop("brew", None)
+
         prev_method = managed.get(name, {}).get("method")
         if prev_method in ("existing", "missing"):
             prev_method = None
-        method, cmd = pick_command(dep.get("upgrade", {}), preferred_method=prev_method)
+        method, cmd = pick_command(upgrade_map, preferred_method=prev_method)
         if not cmd:
             skipped.append(name)
             continue

@@ -2,16 +2,7 @@
 set -euo pipefail
 
 # Universal cross-platform Global Skills Hub installer (macOS + Linux).
-#
-# 1. Checks and installs missing skill dependencies declared in skills.json
-#    (e.g. opencode, agy, openusage, firecrawl-cli, lim) — skipping already-installed tools.
-# 2. Pulls external skills declared in skills.json into git-ignored .external-skills/,
-#    and runs CLI-based skill setups (e.g. `rex skill setup`, warning cleanly if missing).
-# 3. Symlinks all custom + external skills into global agent directories:
-#    - ~/.agents/skills/                   (universal canonical store: npx skills, Codex, Cursor, OpenCode)
-#    - ~/.config/opencode/skills/ + agents (OpenCode)
-#    - ~/.gemini/config/skills/   + agents (Antigravity App + agy CLI)
-#    - ~/.claude/skills/                   (Claude Code, auto-linked if ~/.claude exists or --include-claude)
+# Compatible with macOS Bash 3.2+ and Linux Bash 4/5+.
 #
 # Usage:
 #   ./install.sh                          # Check deps + sync external skills + link all targets (default)
@@ -65,7 +56,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '4,27p' "$0"
+      sed -n '4,18p' "$0"
       exit 0
       ;;
     *)
@@ -76,7 +67,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 log() {
-  [[ "$QUIET" -eq 0 ]] && echo "$@"
+  if [[ "$QUIET" -eq 0 ]]; then
+    echo "$@"
+  fi
 }
 
 if [[ "$ACTION" == "check-models" ]]; then
@@ -140,10 +133,12 @@ install_item() {
 }
 
 if [[ "$ACTION" == "uninstall" ]]; then
-  for dir in "${SKILL_TARGETS[@]}"; do
-    prune_repo_links "$dir" ""
-    log "Removed hub-managed skill links from ${dir}"
-  done
+  if [[ "${#SKILL_TARGETS[@]}" -gt 0 ]]; then
+    for dir in "${SKILL_TARGETS[@]}"; do
+      prune_repo_links "$dir" ""
+      log "Removed hub-managed skill links from ${dir}"
+    done
+  fi
   if [[ "$TARGET" == "all" || "$TARGET" == "opencode" ]]; then
     prune_repo_links "${OPENCODE_DIR}/agents" ""
     log "Removed hub-managed agents from ${OPENCODE_DIR}/agents"
@@ -213,17 +208,26 @@ if [[ -d "${REPO_DIR}/.external-skills/resolved" ]]; then
   done
 fi
 
-KEEP_NAMES="$(printf '%s\n' "${SKILL_NAMES[@]:-}")"
+KEEP_NAMES=""
+if [[ "${#SKILL_NAMES[@]}" -gt 0 ]]; then
+  KEEP_NAMES="$(printf '%s\n' "${SKILL_NAMES[@]}")"
+fi
 
 # 5. Link skills into every selected global agent directory & prune removed skills
-for dir in "${SKILL_TARGETS[@]}"; do
-  mkdir -p "$dir"
-  prune_repo_links "$dir" "$KEEP_NAMES"
-  for i in "${!SKILL_NAMES[@]}"; do
-    install_item "${SKILL_PATHS[$i]}" "${dir}/${SKILL_NAMES[$i]}"
+if [[ "${#SKILL_TARGETS[@]}" -gt 0 ]]; then
+  for dir in "${SKILL_TARGETS[@]}"; do
+    mkdir -p "$dir"
+    prune_repo_links "$dir" "$KEEP_NAMES"
+    if [[ "${#SKILL_NAMES[@]}" -gt 0 ]]; then
+      idx=0
+      while [[ "$idx" -lt "${#SKILL_NAMES[@]}" ]]; do
+        install_item "${SKILL_PATHS[$idx]}" "${dir}/${SKILL_NAMES[$idx]}"
+        idx=$((idx + 1))
+      done
+    fi
+    log "Linked ${#SKILL_NAMES[@]} skills (${MODE}) -> ${dir}"
   done
-  log "Linked ${#SKILL_NAMES[@]} skills (${MODE}) -> ${dir}"
-done
+fi
 
 # 6. Link OpenCode & Antigravity custom subagents
 if [[ "$TARGET" == "all" || "$TARGET" == "opencode" ]]; then
@@ -235,7 +239,11 @@ if [[ "$TARGET" == "all" || "$TARGET" == "opencode" ]]; then
     OPENCODE_AGENTS+=("$name")
     install_item "$agent_file" "${OPENCODE_DIR}/agents/${name}"
   done
-  prune_repo_links "${OPENCODE_DIR}/agents" "$(printf '%s\n' "${OPENCODE_AGENTS[@]:-}")"
+  KEEP_OC=""
+  if [[ "${#OPENCODE_AGENTS[@]}" -gt 0 ]]; then
+    KEEP_OC="$(printf '%s\n' "${OPENCODE_AGENTS[@]}")"
+  fi
+  prune_repo_links "${OPENCODE_DIR}/agents" "$KEEP_OC"
   log "Linked ${#OPENCODE_AGENTS[@]} OpenCode agents (${MODE}) -> ${OPENCODE_DIR}/agents"
 fi
 
@@ -248,13 +256,17 @@ if [[ "$TARGET" == "all" || "$TARGET" == "antigravity" ]]; then
     AGY_AGENTS+=("$name")
     install_item "$agent_file" "${ANTIGRAVITY_DIR}/agents/${name}"
   done
-  prune_repo_links "${ANTIGRAVITY_DIR}/agents" "$(printf '%s\n' "${AGY_AGENTS[@]:-}")"
+  KEEP_AGY=""
+  if [[ "${#AGY_AGENTS[@]}" -gt 0 ]]; then
+    KEEP_AGY="$(printf '%s\n' "${AGY_AGENTS[@]}")"
+  fi
+  prune_repo_links "${ANTIGRAVITY_DIR}/agents" "$KEEP_AGY"
   log "Linked ${#AGY_AGENTS[@]} Antigravity agents (${MODE}) -> ${ANTIGRAVITY_DIR}/agents"
 fi
 
 if [[ "$QUIET" -eq 0 ]]; then
   echo ""
-  echo "Global skills hub installed (${#SKILL_NAMES[@]} skills linked)."
+  echo "skills-repo installed (${#SKILL_NAMES[@]} skills linked)."
   echo "Manage skills & dependencies anytime with:"
   echo "  ./skills-ctl.sh list"
   echo "  ./skills-ctl.sh deps"

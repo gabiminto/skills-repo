@@ -2,6 +2,7 @@
 set -euo pipefail
 
 # Manage custom skills, upstream external skills, and skill dependencies (macOS + Linux).
+# Compatible with macOS Bash 3.2+ and Linux Bash 4/5+.
 #
 # Usage:
 #   ./skills-ctl.sh list
@@ -19,7 +20,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
-  sed -n '3,16p' "$0"
+  sed -n '4,17p' "$0"
 }
 
 CMD="${1:-}"
@@ -50,17 +51,20 @@ case "$CMD" in
     shift 2
     SUBPATH="."
     REF="main"
-    COLLECTION_FLAG=()
+    IS_COLLECTION=0
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --subpath) SUBPATH="${2:-.}"; shift 2 ;;
         --ref) REF="${2:-main}"; shift 2 ;;
-        --collection) COLLECTION_FLAG=(--collection); shift ;;
+        --collection) IS_COLLECTION=1; shift ;;
         *) echo "Unknown option: $1" >&2; exit 2 ;;
       esac
     done
-    python3 "${REPO_DIR}/scripts/sync-external.py" --repo-root "$REPO_DIR" manifest add-git \
-      --name "$NAME" --repo "$REPO_URL" --ref "$REF" --subpath "$SUBPATH" "${COLLECTION_FLAG[@]}"
+    ADD_ARGS=(--repo-root "$REPO_DIR" manifest add-git --name "$NAME" --repo "$REPO_URL" --ref "$REF" --subpath "$SUBPATH")
+    if [[ "$IS_COLLECTION" -eq 1 ]]; then
+      ADD_ARGS+=(--collection)
+    fi
+    python3 "${REPO_DIR}/scripts/sync-external.py" "${ADD_ARGS[@]}"
     "${REPO_DIR}/install.sh" --skip-deps
     ;;
 

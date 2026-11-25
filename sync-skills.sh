@@ -133,13 +133,17 @@ except Exception:
 fi
 
 # 4. Refresh external skills from skills.json
+# Skip re-running CLI installers (e.g. rex skill setup) on routine 5h ticks unless --force (weekly update)
 EXT_CHANGED=0
 EXT_COUNT=0
 EXT_WARNINGS=0
 
 if command -v python3 >/dev/null 2>&1 && [[ -f "${REPO_DIR}/scripts/sync-external.py" ]]; then
-  SYNC_JSON="$("${LOW_POWER_PREFIX[@]}" python3 "${REPO_DIR}/scripts/sync-external.py" \
-    --repo-root "$REPO_DIR" sync --offline-ok --quiet --json 2>/dev/null || true)"
+  EXT_ARGS=(--repo-root "$REPO_DIR" sync --offline-ok --quiet --json)
+  if [[ "$FORCE" -eq 0 ]]; then
+    EXT_ARGS+=(--skip-commands)
+  fi
+  SYNC_JSON="$("${LOW_POWER_PREFIX[@]}" python3 "${REPO_DIR}/scripts/sync-external.py" "${EXT_ARGS[@]}" 2>/dev/null || true)"
   if [[ -n "$SYNC_JSON" ]]; then
     read -r EXT_CHANGED EXT_COUNT EXT_WARNINGS < <(
       python3 -c '
@@ -158,7 +162,9 @@ fi
 RELINKED="no"
 if [[ "$HUB_CHANGED" -eq 1 || "$EXT_CHANGED" -eq 1 || "$DEPS_CHANGED" -eq 1 || "$FORCE" -eq 1 ]]; then
   INSTALL_FLAGS=(--skip-deps --skip-external --offline-ok)
-  [[ "$VERBOSE" -eq 0 ]] && INSTALL_FLAGS+=(--quiet)
+  if [[ "$VERBOSE" -eq 0 ]]; then
+    INSTALL_FLAGS+=(--quiet)
+  fi
   "${LOW_POWER_PREFIX[@]}" "${REPO_DIR}/install.sh" "${INSTALL_FLAGS[@]}"
   RELINKED="yes"
 fi

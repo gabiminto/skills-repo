@@ -247,6 +247,7 @@ def start_progress_pane() -> None:
     if (RUN / "progress-url.txt").exists():
         return
     candidates = [
+        Path.home() / ".agents/skills/orchestrator/scripts/start-progress-server.sh",
         Path.home() / ".config/opencode/skills/orchestrator/scripts/start-progress-server.sh",
         Path.home() / ".gemini/config/skills/orchestrator/scripts/start-progress-server.sh",
     ]
