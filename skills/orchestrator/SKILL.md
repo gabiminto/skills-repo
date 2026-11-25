@@ -114,3 +114,4 @@ Re-run `bash scripts/check-usage.sh` between waves (or whenever a provider retur
 - **Never skip `ledger.md` updates.** Compaction erases conversation memory; the ledger prevents re-running finished tasks.
 - **Do not use Gemini 4 Neon yet.** It is currently unavailable in the user's `agy` CLI; stick to `gemini-4-hydrogen-*` until enabled in `references/model-routing.md`.
 - **Handle missing `openusage` gracefully.** If `openusage` is unavailable or returns stale/empty data, tell the user briefly and continue using the default category chains.
+- **Never invert `remaining` vs. `used` quota.** Antigravity (`agy -p /usage`) reports **remaining** quota (`100%` = full/unused, `0%` = exhausted). Always read the field name and `check-usage.sh` header before deciding to wind down.
