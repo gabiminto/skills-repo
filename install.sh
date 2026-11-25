@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Install or uninstall the Orchestrator skill and custom subagents globally
-# for OpenCode (~/.config/opencode/) and/or Antigravity (~/.gemini/config/).
+# Install or uninstall all skills (orchestrator, bounce-orchestration) and
+# custom subagents globally for OpenCode (~/.config/opencode/) and/or
+# Antigravity (~/.gemini/config/).
 #
 # Usage:
 #   ./install.sh                          # Symlink into both OpenCode and Antigravity (default)
@@ -35,7 +36,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '3,13p' "$0"
+      sed -n '3,14p' "$0"
       exit 0
       ;;
     *)
@@ -69,44 +70,58 @@ install_pair() {
 
 if [[ "$ACTION" == "uninstall" ]]; then
   if [[ "$TARGET" == "all" || "$TARGET" == "opencode" ]]; then
-    rm -rf "${OPENCODE_DIR}/skills/orchestrator"
+    for skill_dir in "${REPO_DIR}"/skills/*/; do
+      skill_name="$(basename "$skill_dir")"
+      rm -rf "${OPENCODE_DIR}/skills/${skill_name}"
+    done
     for agent_file in "${REPO_DIR}"/agents/orch-*.md; do
       rm -f "${OPENCODE_DIR}/agents/$(basename "$agent_file")"
     done
-    echo "Uninstalled from OpenCode (${OPENCODE_DIR})."
+    echo "Uninstalled skills and orch-* agents from OpenCode (${OPENCODE_DIR})."
   fi
   if [[ "$TARGET" == "all" || "$TARGET" == "antigravity" ]]; then
-    rm -rf "${ANTIGRAVITY_DIR}/skills/orchestrator"
+    for skill_dir in "${REPO_DIR}"/skills/*/; do
+      skill_name="$(basename "$skill_dir")"
+      rm -rf "${ANTIGRAVITY_DIR}/skills/${skill_name}"
+    done
     for agent_file in "${REPO_DIR}"/agents-antigravity/orch-*.md; do
       rm -f "${ANTIGRAVITY_DIR}/agents/$(basename "$agent_file")"
     done
-    echo "Uninstalled from Antigravity (${ANTIGRAVITY_DIR})."
+    echo "Uninstalled skills and orch-* agents from Antigravity (${ANTIGRAVITY_DIR})."
   fi
   exit 0
 fi
 
-chmod +x "${REPO_DIR}"/skills/orchestrator/scripts/*.sh
+for script_file in "${REPO_DIR}"/skills/*/scripts/*.sh; do
+  [[ -f "$script_file" ]] && chmod +x "$script_file"
+done
 
 if [[ "$TARGET" == "all" || "$TARGET" == "opencode" ]]; then
   mkdir -p "${OPENCODE_DIR}/skills" "${OPENCODE_DIR}/agents"
-  install_pair "${REPO_DIR}/skills/orchestrator" "${OPENCODE_DIR}/skills/orchestrator"
+  for skill_dir in "${REPO_DIR}"/skills/*/; do
+    skill_name="$(basename "$skill_dir")"
+    install_pair "${skill_dir%/}" "${OPENCODE_DIR}/skills/${skill_name}"
+  done
   for agent_file in "${REPO_DIR}"/agents/orch-*.md; do
     install_pair "$agent_file" "${OPENCODE_DIR}/agents/$(basename "$agent_file")"
   done
-  echo "Installed OpenCode (${MODE}) -> ${OPENCODE_DIR}/skills/orchestrator + agents/orch-*.md"
+  echo "Installed OpenCode (${MODE}) -> ${OPENCODE_DIR}/skills/{orchestrator,bounce-orchestration} + agents/orch-*.md"
 fi
 
 if [[ "$TARGET" == "all" || "$TARGET" == "antigravity" ]]; then
   mkdir -p "${ANTIGRAVITY_DIR}/skills" "${ANTIGRAVITY_DIR}/agents"
-  install_pair "${REPO_DIR}/skills/orchestrator" "${ANTIGRAVITY_DIR}/skills/orchestrator"
+  for skill_dir in "${REPO_DIR}"/skills/*/; do
+    skill_name="$(basename "$skill_dir")"
+    install_pair "${skill_dir%/}" "${ANTIGRAVITY_DIR}/skills/${skill_name}"
+  done
   for agent_file in "${REPO_DIR}"/agents-antigravity/orch-*.md; do
     install_pair "$agent_file" "${ANTIGRAVITY_DIR}/agents/$(basename "$agent_file")"
   done
-  echo "Installed Antigravity (${MODE}) -> ${ANTIGRAVITY_DIR}/skills/orchestrator + agents/orch-*.md"
+  echo "Installed Antigravity (${MODE}) -> ${ANTIGRAVITY_DIR}/skills/{orchestrator,bounce-orchestration} + agents/orch-*.md"
 fi
 
 echo ""
 echo "Next steps:"
 echo "  1. Run './install.sh --check-models' to verify your exact OpenCode provider/model IDs in agents/orch-*.md."
-echo "  2. In OpenCode, invoke explicitly with '@orchestrator <your goal>'."
-echo "  3. In Antigravity (App or agy CLI), invoke explicitly with '/orchestrator <your goal>'."
+echo "  2. In OpenCode, invoke explicitly with '@orchestrator' or '@bounce-orchestration'."
+echo "  3. In Antigravity (App or agy CLI), invoke explicitly with '/orchestrator' or '/bounce-orchestration'."

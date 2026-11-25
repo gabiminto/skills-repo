@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Query live provider usage & quotas for the orchestrator.
 # - Antigravity: queries `agy -p /usage --output-format json` directly (authoritative, no model call).
-# - Other providers: queries `openusage export --output - --format json --source direct` (fresh poll, falls back to auto).
+# - Other providers: prefers `openusage export --source daemon` (avoids macOS Keychain popups), falling back to `auto`.
 #
 # Usage:
 #   bash scripts/check-usage.sh            # Antigravity live quota + OpenUsage export
@@ -41,7 +41,7 @@ fi
 echo ""
 echo "=== OPENUSAGE SNAPSHOTS (openusage export) ==="
 if command -v openusage >/dev/null 2>&1; then
-  if ! openusage export --output - --format json --source direct 2>/dev/null; then
+  if ! openusage export --output - --format json --source daemon 2>/dev/null; then
     openusage export --output - --format json --source auto 2>/dev/null \
       || echo '{"status":"error","reason":"openusage export failed; check openusage detect or telemetry daemon"}'
   fi

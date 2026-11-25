@@ -1,14 +1,17 @@
-# OpenCode & Antigravity Orchestrator Skill
+# OpenCode & Antigravity Orchestrator Skills
 
-A lean, hybrid multi-agent orchestration skill and custom subagent pack for both [OpenCode V2](https://opencode.ai/docs/skills/) and [Google Antigravity](https://antigravity.google/docs/customization-discovery/) (App + `agy` CLI).
+A lean, hybrid multi-agent orchestration suite and custom subagent pack for both [OpenCode V2](https://opencode.ai/docs/skills/) and [Google Antigravity](https://antigravity.google/docs/customization-discovery/) (App + `agy` CLI).
 
-It turns your primary session (typically **GPT-6.2 Sol** in OpenCode, or **Gemini 4 Hydrogen** in Antigravity) into an explicit-invoke (`@orchestrator` / `/orchestrator`) coordinator that:
-- Checks live provider usage with [OpenUsage CLI](https://github.com/janekbaraniewski/openusage) (`openusage export --output - --format json`) before planning and between waves.
-- Routes tasks by **intent category** (`quick`, `visual-engineering`, `standard`, `deep`, `review`) with automatic quota fallback chains across **GPT-6.2 Sol**, **GPT-6.2 Astra**, **Claude Sonnet 5.5**, and **Gemini 4 Hydrogen** (bridging bidirectionally between `opencode run` and [Antigravity CLI (`agy`)](https://antigravity.google/docs/cli/headless/)).
-- Plans first (with an optional read-only gap-check on big plans) and asks for approval before dispatching workers.
-- Runs 2-3 disjoint modules in parallel and serializes shared contracts/glue files, coordinating via self-contained **briefs** (with a contract-challenge rule and Design-First Gate for high-risk slices), a compaction-safe **ledger**, and an append-only **message board**.
-- Enforces **evidence discipline** (`direct` / `proxy` / `local` / `blocked`), **clean-context review**, **reviewer-only closure**, **30-line worker replies**, capability-first wave updates, and **decision-ready blocker briefs**.
-- Winds down cleanly before exhausting your 5-hour window, commits verified work, and writes a **`handoff.md`** file so you can resume later or on another subscription without leaving broken code.
+## Included Skills
+
+1. **`orchestrator`** (`@orchestrator` / `/orchestrator`) — Interactive plan-first multi-agent orchestration:
+   - Checks live quota via `agy -p /usage` and [OpenUsage CLI](https://github.com/janekbaraniewski/openusage) (`--source daemon`).
+   - Routes tasks by **intent category** (`quick`, `visual-engineering`, `standard`, `deep`, `review`) with automatic quota fallback chains across **GPT-6.2 Sol**, **GPT-6.2 Astra**, **Claude Sonnet 5.5**, and **Gemini 4 Hydrogen**.
+   - Coordinates 2-3 disjoint parallel workers via self-contained **briefs**, a compaction-safe **ledger**, and an append-only **message board**, with clean-context review, reviewer-only closure, and clean wind-down to `handoff.md`.
+2. **`bounce-orchestration`** (`@bounce-orchestration` / `/bounce-orchestration`) — Unattended multi-provider bounce loop:
+   - Always confirms an explicit **end time (`cutoff`)** and scope before launching.
+   - Generates a locked Python supervisor (`run.py`) that alternates bounded waves between **Gemini 4 Hydrogen** (`agy`) and **GPT-6.2 Sol** (`opencode run`) based on live quota until the hard cutoff, sharing the same `.opencode-orch/<run-id>/` handoff, ledger, and message board.
+   - Supports `--wait-for-sol-80` to let an interactive lead work until OpenAI's 5-hour quota hits 80%, then gracefully hand off after a 10-minute grace window.
 
 ## Repository Layout
 
@@ -26,31 +29,38 @@ It turns your primary session (typically **GPT-6.2 Sol** in OpenCode, or **Gemin
 │   ├── orch-reviewer.md                         # Independent read-only reviewer (commandExecutionPolicy: off)
 │   └── orch-opencode.md                         # Bridge subagent invoking opencode run headlessly
 └── skills/
-    └── orchestrator/                            # Shared skill bundle for both OpenCode & Antigravity
-        ├── SKILL.md                             # Main skill (explicit-invoke only)
+    ├── orchestrator/                            # Interactive hybrid orchestrator (explicit-invoke only)
+    │   ├── SKILL.md
+    │   ├── references/
+    │   │   ├── model-routing.md                 # Category fallback chains & model strengths
+    │   │   ├── templates.md                     # Ledger, message board, brief, report, decision brief, handoff
+    │   │   └── wind-down.md                     # Clean stop & handoff protocol
+    │   └── scripts/
+    │       ├── check-usage.sh                   # Queries agy -p /usage + openusage export (--source daemon)
+    │       ├── init-workspace.sh                # Creates .opencode-orch/<run-id>/
+    │       ├── run-agy.sh                       # Headless agy wrapper for Gemini 4 Hydrogen
+    │       └── run-opencode.sh                  # Headless opencode run wrapper for Antigravity
+    └── bounce-orchestration/                    # Unattended overnight bounce loop (explicit-invoke only)
+        ├── SKILL.md
         ├── references/
-        │   ├── model-routing.md                 # Category fallback chains & model strengths
-        │   ├── templates.md                     # Ledger, message board, brief, report, decision brief, handoff
-        │   └── wind-down.md                     # Clean stop & handoff protocol
+        │   ├── provider-config.md               # Provider quota semantics & adding new routes
+        │   └── handoff-template.md              # Cross-provider bounce handoff template
         └── scripts/
-            ├── check-usage.sh                   # Queries openusage export / blocks as JSON
-            ├── init-workspace.sh                # Creates .opencode-orch/<run-id>/
-            ├── run-agy.sh                       # Headless agy wrapper for Gemini 4 Hydrogen
-            └── run-opencode.sh                  # Headless opencode run wrapper for Antigravity
+            └── generate-supervisor.sh           # Generates run.py, .env, cutoff, and run scaffolding
 ```
 
 ## Install
 
 ```bash
 chmod +x install.sh
-./install.sh                    # Symlink into both OpenCode and Antigravity
+./install.sh                    # Symlink both skills & subagents into OpenCode and Antigravity
 # Or target one tool:
 ./install.sh --target opencode
 ./install.sh --target antigravity
 ```
 
-- **OpenCode:** installs to `~/.config/opencode/skills/orchestrator` and `~/.config/opencode/agents/orch-*.md`.
-- **Antigravity (App + `agy` CLI):** installs to `~/.gemini/config/skills/orchestrator` and `~/.gemini/config/agents/orch-*.md`.
+- **OpenCode:** installs to `~/.config/opencode/skills/{orchestrator,bounce-orchestration}` and `~/.config/opencode/agents/orch-*.md`.
+- **Antigravity (App + `agy` CLI):** installs to `~/.gemini/config/skills/{orchestrator,bounce-orchestration}` and `~/.gemini/config/agents/orch-*.md`.
 
 ### Verify Your OpenCode Model IDs
 
@@ -64,16 +74,11 @@ If your provider prefixes differ, update the `model:` line in `agents/orch-sol.m
 
 ## Usage
 
-Because `disable-model-invocation: true` and `metadata.opencode/autoinvoke: false` are both set, normal sessions stay lightweight. Invoke the orchestrator explicitly whenever you want multi-agent execution:
+Both skills set `disable-model-invocation: true` and `metadata.opencode/autoinvoke: false` so normal sessions stay lightweight:
 
-- **In OpenCode:** `@orchestrator Add OAuth login and a settings page, keeping backend and frontend cleanly tested.`
-- **In Antigravity (App or `agy` CLI):** `/orchestrator Add OAuth login and a settings page, keeping backend and frontend cleanly tested.`
-
-To resume after a wind-down handoff (in a later window, on another subscription, or even switching between OpenCode and Antigravity):
-
-```text
-@orchestrator Resume from .opencode-orch/<run-id>/handoff.md and .opencode-orch/<run-id>/ledger.md
-```
+- **Interactive orchestration:** `@orchestrator <goal>` (OpenCode) or `/orchestrator <goal>` (Antigravity).
+- **Overnight bounce loop:** `@bounce-orchestration <goal>` (OpenCode) or `/bounce-orchestration <goal>` (Antigravity) — the agent will confirm your end time (`cutoff`) and scope before generating and launching `run.py`.
+- **Resume from handoff:** `@orchestrator Resume from .opencode-orch/<run-id>/handoff.md and .opencode-orch/<run-id>/ledger.md`.
 
 ## Category Routing Summary
 
