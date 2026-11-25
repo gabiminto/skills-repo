@@ -16,7 +16,7 @@ set -euo pipefail
 #   ./install.sh --check-models           # List available OpenCode models to verify agents/orch-*.md
 #   ./install.sh --quiet                  # Minimal output (used by background sync)
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AGENTS_SKILLS_DIR="${HOME}/.agents/skills"
@@ -267,6 +267,10 @@ fi
 if [[ "$QUIET" -eq 0 ]]; then
   echo ""
   echo "skills-repo installed (${#SKILL_NAMES[@]} skills linked)."
+  if [[ "${SHELL:-}" == */fish ]]; then
+    echo "Fish shell note: make sure ~/.local/bin and ~/.opencode/bin are in your PATH:"
+    echo "  fish_add_path ~/.local/bin ~/.opencode/bin"
+  fi
   echo "Manage skills & dependencies anytime with:"
   echo "  ./skills-ctl.sh list"
   echo "  ./skills-ctl.sh deps"

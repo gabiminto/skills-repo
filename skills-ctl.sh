@@ -167,6 +167,7 @@ EOF
       case "$1" in
         --check) ARGS+=(--check-cmd "${2:-}"); shift 2 ;;
         --brew) ARGS+=(--brew "${2:-}"); shift 2 ;;
+        --pacman) ARGS+=(--pacman "${2:-}"); shift 2 ;;
         --npm) ARGS+=(--npm "${2:-}"); shift 2 ;;
         --install) ARGS+=(--install-cmd "${2:-}"); shift 2 ;;
         --upgrade) ARGS+=(--upgrade-cmd "${2:-}"); shift 2 ;;

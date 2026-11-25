@@ -29,7 +29,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{Path.home()}/.local/bin:{os.environ.get('PATH', '')}"
+os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{Path.home()}/.local/bin:{Path.home()}/.opencode/bin:{os.environ.get('PATH', '')}"
 
 
 def state_file_path() -> Path:
@@ -78,6 +78,7 @@ def pick_command(cmd_map: dict, preferred_method: str | None = None) -> tuple[st
         return None, None
 
     has_brew = shutil.which("brew") is not None
+    has_pacman = shutil.which("pacman") is not None
     has_npm = shutil.which("npm") is not None
     os_key = current_os()
 
@@ -86,6 +87,8 @@ def pick_command(cmd_map: dict, preferred_method: str | None = None) -> tuple[st
         order.append(preferred_method)
     if os_key == "macos" and has_brew and "brew" in cmd_map:
         order.append("brew")
+    if os_key == "linux" and has_pacman and "pacman" in cmd_map:
+        order.append("pacman")
     if has_npm and "npm" in cmd_map:
         order.append("npm")
     if os_key in cmd_map:
@@ -101,6 +104,8 @@ def pick_command(cmd_map: dict, preferred_method: str | None = None) -> tuple[st
             continue
         seen.add(method)
         if method == "brew" and not has_brew:
+            continue
+        if method == "pacman" and not has_pacman:
             continue
         if method == "npm" and not has_npm:
             continue
@@ -368,6 +373,10 @@ def cmd_add(args: argparse.Namespace) -> int:
         install_map["brew"] = f"brew install {args.brew}"
         upgrade_map["brew"] = f"brew upgrade {args.brew}"
         uninstall_map["brew"] = f"brew uninstall {args.brew}"
+    if args.pacman:
+        install_map["pacman"] = f"sudo pacman -S --needed --noconfirm {args.pacman}"
+        upgrade_map["pacman"] = f"sudo pacman -S --needed --noconfirm {args.pacman}"
+        uninstall_map["pacman"] = f"sudo pacman -R --noconfirm {args.pacman}"
     if args.npm:
         install_map["npm"] = f"npm install -g {args.npm}"
         upgrade_map["npm"] = f"npm install -g {args.npm}@latest"
@@ -426,6 +435,7 @@ def main() -> int:
     p_add.add_argument("--description", default="")
     p_add.add_argument("--required-by", default="")
     p_add.add_argument("--brew", default="")
+    p_add.add_argument("--pacman", default="")
     p_add.add_argument("--npm", default="")
     p_add.add_argument("--install-cmd", default="")
     p_add.add_argument("--upgrade-cmd", default="")
