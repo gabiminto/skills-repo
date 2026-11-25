@@ -29,8 +29,8 @@ cat > "${RUN_DIR}/ledger.md" <<EOF
 
 ## Tasks
 
-| ID | Task | Mode | Agent | Status | Commit | Notes |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| ID | Task | Mode | Category / Agent | Status | Evidence | Commit | Notes |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 
 ## Rulings & Decisions
 
@@ -43,7 +43,7 @@ Rules:
 - Read all entries before editing code.
 - Append new entries at the bottom with timestamp, agent name, and task ID.
 - Keep entries factual and brief (paths, signatures, gotchas, blockers).
-- Do not delete previous entries.
+- Never delete, reorder, or reformat previous entries.
 
 ---
 

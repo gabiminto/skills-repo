@@ -1,20 +1,32 @@
 # Model Routing Guide
 
-Use this guide to pick the right subagent for each task based on strengths, cost/quota efficiency, and current `openusage` headroom.
+Route tasks by **intent category** first, then resolve each category through its ordered fallback chain using live `openusage` headroom.
 
-## Active Subagents
+## Task Categories & Fallback Chains
 
-| Subagent | Underlying Model | Access Path | Best Used For | Avoid Using For |
+| Category | Use For | Ordered Fallback Chain |
+| :--- | :--- | :--- |
+| `quick` | Mechanical edits, boilerplate, unit tests, small single-file fixes | `orch-sol` -> `orch-hydrogen` (`medium`) -> `orch-sonnet` |
+| `visual-engineering` | Frontend UI, styling, layouts, interactive prototyping | `orch-hydrogen` (`high`) -> `orch-sonnet` -> `orch-sol` |
+| `standard` | Multi-file features, spec-strict implementation, refactors | `orch-sonnet` -> `orch-sol` -> `orch-hydrogen` (`high`) |
+| `deep` | Architecture, hard root-cause debugging, concurrency, security, plan gap-checks | `orch-astra` -> `orch-sonnet` -> `orch-hydrogen` (`xhigh`) |
+| `review` | Read-only spec compliance & regression checks (prefer cross-family) | `orch-reviewer` (Sonnet) -> `orch-astra` (for Sonnet-written high-risk code) -> `orch-sol` |
+
+When a provider pool nears its 5-hour limit or returns rate-limit errors, automatically skip to the next healthy subagent in that category's chain.
+
+## Subagent Profiles
+
+| Subagent | Underlying Model | Access Path | Strengths | Watchouts |
 | :--- | :--- | :--- | :--- | :--- |
-| `orch-sol` | GPT-6.2 Sol | OpenCode native | Lead orchestration, everyday implementation, unit tests, targeted refactors, boilerplate | Deep novel architecture or gnarly multi-system debugging when Astra is available |
-| `orch-astra` | GPT-6.2 Astra | OpenCode native | Complex architecture & system design, hard root-cause debugging, concurrency/security-critical changes, high-stakes final reviews | Routine edits or mechanical scaffolding (burns quota ~4x faster than Sol) |
-| `orch-sonnet` | Claude Sonnet 5.5 | OpenCode native | Multi-file feature implementation, strict spec adherence, long-horizon coding, cross-family code review of GPT/Gemini changes | Trivial one-file edits when a cheaper pool has plenty of headroom |
-| `orch-hydrogen` | Gemini 4 Hydrogen (`gemini-4-hydrogen-high` default) | `agy` CLI via `scripts/run-agy.sh` | Parallel worker waves, frontend/UI prototyping, large-codebase exploration/synthesis (1M context), fast iterative coding on a separate Google/Antigravity quota pool | Tasks needing interactive terminal prompts or models unavailable in `agy` |
-| `orch-reviewer` | Claude Sonnet 5.5 (default) or GPT-6.2 Astra | OpenCode native (read-only) | Spec compliance and bug/regression review after each wave or before handoff | Editing files (edit and shell tools are denied) |
+| `orch-sol` | GPT-6.2 Sol | OpenCode native | Lead orchestration, everyday coding, unit tests, fast refactors (~4x cheaper than Astra) | Escalate novel architecture or gnarly root-cause bugs to `deep` |
+| `orch-astra` | GPT-6.2 Astra | OpenCode native | Complex architecture, hard debugging, concurrency/security, high-stakes plan gap-checks | Burns quota ~4x faster than Sol; reserve for `deep` tasks |
+| `orch-sonnet` | Claude Sonnet 5.5 | OpenCode native | Multi-file implementation, strict spec adherence, long-horizon coding, cross-family review | Avoid spending on trivial mechanical edits when `quick` is healthy |
+| `orch-hydrogen` | Gemini 4 Hydrogen (`gemini-4-hydrogen-high` default) | `agy` CLI via `scripts/run-agy.sh` | Parallel worker waves, frontend/UI prototyping, large-codebase synthesis (1M context), separate Google/Antigravity quota pool | Headless CLI only; no interactive prompts |
+| `orch-reviewer` | Claude Sonnet 5.5 (read-only) | OpenCode native (`edit`/`shell` denied) | Independent spec & bug review from brief + diff without inheriting lead assumptions | Cannot edit files or run commands |
 
 ### Disabled / Future Models
 
-- **Gemini 4 Neon (`gemini-4-neon-*` via `agy`)**: Currently unavailable in the user's `agy` CLI. Do NOT dispatch Neon tasks until the user enables it here. Once available, Neon will sit between Gemini 4 Hydrogen and frontier reasoning models for mid-to-heavy Antigravity tasks.
+- **Gemini 4 Neon (`gemini-4-neon-*` via `agy`)**: Currently unavailable in the user's `agy` CLI. Do NOT dispatch Neon tasks until enabled here and in `scripts/run-agy.sh`. Once available, Neon can be inserted as a top fallback in `standard` and `deep` for Antigravity quota.
 
 ## Thinking Effort for Gemini 4 Hydrogen (`agy`)
 
@@ -26,21 +38,18 @@ Pass `--model` to `scripts/run-agy.sh`:
 
 ## Cross-Family Review Rule
 
-When reviewing non-trivial code, prefer a reviewer from a different model family than the implementer:
+For non-trivial code, prefer a reviewer from a different model family than the implementer to avoid shared blind spots:
 
 - Implemented by `orch-sol` or `orch-astra` -> review with `orch-reviewer` (Sonnet) or `orch-hydrogen`.
-- Implemented by `orch-sonnet` -> review with `orch-astra` (for high-risk changes) or `orch-sol`.
+- Implemented by `orch-sonnet` -> review with `orch-astra` (high-risk) or `orch-sol`.
 - Implemented by `orch-hydrogen` -> review with `orch-reviewer` (Sonnet) or `orch-sol`.
 
-## Quota-Aware Fallback Order
+## Quota-Aware Wind-Down Trigger
 
-You are allowed to use the full 5-hour window for a task as long as you never leave incomplete or broken code.
+You may use up to the full 5-hour window for a task as long as you never leave incomplete or broken code:
 
-1. **Healthy quotas across providers:** Route strictly by task strength above.
-2. **One provider approaching its 5-hour limit (or returning rate-limit errors):**
-   - OpenAI (`sol` / `astra`) tight -> shift coding & reviews to `orch-sonnet` and `orch-hydrogen`.
-   - Anthropic (`sonnet`) tight -> shift coding to `orch-sol` / `orch-hydrogen` and heavy reviews to `orch-astra`.
-   - Antigravity (`agy` / `hydrogen`) tight -> keep work on OpenCode native agents (`orch-sol`, `orch-sonnet`, `orch-astra`).
+1. **Healthy quotas:** Follow the first entry in each category's fallback chain.
+2. **One provider tight:** Step down the category's fallback chain to a healthy provider pool.
 3. **All usable pools near exhaustion:** Do not start a new wave. Enter `references/wind-down.md` immediately, verify and commit current work, and write `handoff.md`.
 
 ## Sources
@@ -53,3 +62,4 @@ You are allowed to use the full 5-hour window for a task as long as you never le
 - [Google DeepMind: Introducing Gemini 4 Hydrogen](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/)
 - [Google Antigravity CLI Headless Mode](https://antigravity.google/docs/cli/headless/)
 - [Google Antigravity: Gemini 4 Neon](https://antigravity.google/blog/gemini-4-neon-in-google-antigravity/)
+- [Oh My OpenAgent Orchestration Guide (Category Routing)](https://github.com/code-yeongyu/oh-my-openagent/blob/dev/docs/guide/orchestration.md)

@@ -4,9 +4,10 @@ A lean, hybrid multi-agent orchestration skill and custom subagent pack for [Ope
 
 It turns your primary session (typically **GPT-6.2 Sol**) into an explicit-invoke (`@orchestrator`) coordinator that:
 - Checks live provider usage with [OpenUsage CLI](https://github.com/janekbaraniewski/openusage) (`openusage export --output - --format json`) before planning and between waves.
-- Plans first and asks for approval before dispatching workers.
-- Runs independent tasks in parallel and dependent tasks sequentially using file-based **briefs**, a compaction-safe **ledger**, and a shared **message board**.
-- Routes tasks across **GPT-6.2 Sol**, **GPT-6.2 Astra**, **Claude Sonnet 5.5**, and **Gemini 4 Hydrogen** (spawned headlessly via the [Antigravity CLI (`agy`)](https://antigravity.google/docs/cli/headless/)).
+- Routes tasks by **intent category** (`quick`, `visual-engineering`, `standard`, `deep`, `review`) with automatic quota fallback chains across **GPT-6.2 Sol**, **GPT-6.2 Astra**, **Claude Sonnet 5.5**, and **Gemini 4 Hydrogen** (spawned headlessly via the [Antigravity CLI (`agy`)](https://antigravity.google/docs/cli/headless/)).
+- Plans first (with an optional read-only gap-check on big plans) and asks for approval before dispatching workers.
+- Runs 2-3 disjoint modules in parallel and serializes shared contracts/glue files, coordinating via self-contained **briefs** (with a contract-challenge rule and Design-First Gate for high-risk slices), a compaction-safe **ledger**, and an append-only **message board**.
+- Enforces **evidence discipline** (`direct` / `proxy` / `local` / `blocked`), **clean-context review**, **reviewer-only closure**, **30-line worker replies**, capability-first wave updates, and **decision-ready blocker briefs**.
 - Winds down cleanly before exhausting your 5-hour window, commits verified work, and writes a **`handoff.md`** file so you can resume later or on another subscription without leaving broken code.
 
 ## Repository Layout
@@ -18,14 +19,14 @@ It turns your primary session (typically **GPT-6.2 Sol**) into an explicit-invok
 │   ├── orch-sol.md                              # GPT-6.2 Sol everyday worker
 │   ├── orch-astra.md                            # GPT-6.2 Astra architecture & hard-bug worker
 │   ├── orch-sonnet.md                           # Claude Sonnet 5.5 multi-file worker
-│   ├── orch-reviewer.md                         # Read-only spec & code reviewer
+│   ├── orch-reviewer.md                         # Independent read-only spec & code reviewer
 │   └── orch-hydrogen.md                         # Bridge subagent invoking agy CLI (Gemini 4 Hydrogen)
 └── skills/
     └── orchestrator/
         ├── SKILL.md                             # Main skill (opencode/autoinvoke: false)
         ├── references/
-        │   ├── model-routing.md                 # Model strengths & quota fallback rules
-        │   ├── templates.md                     # Ledger, message board, brief, report, handoff formats
+        │   ├── model-routing.md                 # Category fallback chains & model strengths
+        │   ├── templates.md                     # Ledger, message board, brief, report, decision brief, handoff
         │   └── wind-down.md                     # Clean stop & handoff protocol
         └── scripts/
             ├── check-usage.sh                   # Queries openusage export / blocks as JSON
@@ -66,16 +67,16 @@ To resume after a wind-down handoff (in a later window or on a different subscri
 @orchestrator Resume from .opencode-orch/<run-id>/handoff.md and .opencode-orch/<run-id>/ledger.md
 ```
 
-## Model Routing Summary
+## Category Routing Summary
 
-| Subagent | Model | Primary Role |
+| Category | Primary -> Fallbacks | Typical Work |
 | :--- | :--- | :--- |
-| `orch-sol` | [GPT-6.2 Sol](https://developers.openai.com/api/docs/models) | Lead orchestration, everyday coding, unit tests, fast refactors (~4x lower cost than Astra) |
-| `orch-astra` | [GPT-6.2 Astra](https://developers.openai.com/api/docs/models) | Architecture, hard root-cause debugging, concurrency/security-critical changes |
-| `orch-sonnet` | [Claude Sonnet 5.5](https://opencode.ai/console/models) | Multi-file feature work, strict spec adherence, cross-family code review |
-| `orch-hydrogen` | [Gemini 4 Hydrogen](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/) (via `agy`) | Parallel worker waves, frontend/UI prototyping, large-codebase research (1M context), separate Google quota pool |
-| `orch-reviewer` | Claude Sonnet 5.5 (read-only) | Post-wave spec compliance and bug/regression review (`edit` and `shell` denied) |
+| `quick` | [GPT-6.2 Sol](https://developers.openai.com/api/docs/models) -> Gemini 4 Hydrogen (`medium`) -> Claude Sonnet 5.5 | Everyday coding, unit tests, boilerplate, small fixes |
+| `visual-engineering` | [Gemini 4 Hydrogen](https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-hydrogen/) (`high`) -> Claude Sonnet 5.5 -> GPT-6.2 Sol | Frontend UI, styling, interactive prototyping |
+| `standard` | [Claude Sonnet 5.5](https://opencode.ai/console/models) -> GPT-6.2 Sol -> Gemini 4 Hydrogen (`high`) | Multi-file features, spec-strict edits, refactors |
+| `deep` | [GPT-6.2 Astra](https://developers.openai.com/api/docs/models) -> Claude Sonnet 5.5 -> Gemini 4 Hydrogen (`xhigh`) | Architecture, hard debugging, security/concurrency, plan gap-checks |
+| `review` | `orch-reviewer` (Sonnet, read-only) -> GPT-6.2 Astra -> GPT-6.2 Sol | Cross-family spec compliance & regression checks |
 
 ### Enabling Gemini 4 Neon Later
 
-[Gemini 4 Neon](https://antigravity.google/blog/gemini-4-neon-in-google-antigravity/) is currently guarded off in `skills/orchestrator/scripts/run-agy.sh` and marked unavailable in `skills/orchestrator/references/model-routing.md`. Once `agy models` exposes `gemini-4-neon-*` on your account, remove the guard in `run-agy.sh` and add `orch-neon.md` (or allow `--model gemini-4-neon-high`).
+[Gemini 4 Neon](https://antigravity.google/blog/gemini-4-neon-in-google-antigravity/) is currently guarded off in `skills/orchestrator/scripts/run-agy.sh` and marked unavailable in `skills/orchestrator/references/model-routing.md`. Once `agy models` exposes `gemini-4-neon-*` on your account, remove the guard in `run-agy.sh` and add Neon to the `standard` / `deep` fallback chains.
