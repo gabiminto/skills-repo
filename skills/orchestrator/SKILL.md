@@ -85,11 +85,15 @@ For each ready wave:
    - The **challenge-contract rule**: instruct the worker to challenge the brief and stop before editing if any path, requirement, or premise looks wrong.
    - Verification commands and required evidence level (`direct`, `proxy`, `local`, or `blocked`).
    - Paths to `message-board.md` (read first; append-only updates) and `reports/task-NN-report.md` (full report goes there; chat reply capped at ~30 lines).
-3. **Dispatch subagents in Rex panes (host-aware):**
+3. **Dispatch subagents into the `Subagents` Rex tab (priority-weighted, non-uniform layout):**
    - Launch independent tasks in the same turn so they run concurrently; run dependent or overlapping-file tasks one writer at a time.
-   - **Visible Rex panes (`$REX_SESSION` set):**
-     - Spawn **GPT / Anthropic agents through OpenCode** in labeled Rex panes via `bash scripts/run-opencode.sh --agent <orch-sol|orch-astra|orch-sonnet|orch-reviewer> --brief "<brief-path>" --label "OpenCode: <agent> (T<N>)"` (auto-opens a `--focus=false --keep-open --wait` Rex pane).
-     - Spawn **Google Gemini agents through Antigravity CLI (`agy`)** in labeled Rex panes via `orch-hydrogen` / `bash scripts/run-agy.sh --brief "<brief-path>" --model gemini-4-hydrogen-high --label "Antigravity: hydrogen (T<N>)"`.
+   - **3-Tab Rex Workspace (`scripts/rex-workspace.sh`):**
+     - Tab 1 (`Orchestrator`): active lead left (54%), secondary orchestrator top-right, empty shell bottom-right. Run `bash scripts/rex-workspace.sh swap-lead` when lead switches between OpenCode and Antigravity.
+     - Tab 2 (`<Project> Audit`): supervisor/watchdog left, Progress Update Server top-right, `openusage` TUI bottom-right.
+     - Tab 3+ (`Subagents`, max 10 panes/tab before spilling to `Subagents 2`): managed automatically by `scripts/rex-pane-manager.py` via `run-opencode.sh` / `run-agy.sh` / `run-in-rex.sh`. Pass `--category <deep|standard|visual-engineering|review|quick>` (or `--priority critical|high|normal|low`), `--depth 1` (subagent) or `--depth 2` (sub-subagent, routed to the dedicated compact zone), and `--run-dir "$RUN_DIR"`. Finished panes auto-close after 10 minutes (`Enter` closes early, `Ctrl+C` keeps open).
+   - **Visible Rex panes (auto-detected whenever Rex Server is reachable):**
+     - Spawn **GPT / Anthropic agents through OpenCode** via `bash scripts/run-opencode.sh --agent <orch-sol|orch-astra|orch-sonnet|orch-reviewer> --category <cat> --depth 1 --run-dir "$RUN_DIR" --brief "<brief-path>" --label "OpenCode: <agent> (T<N>)"`.
+     - Spawn **Google Gemini agents through Antigravity CLI (`agy`)** via `bash scripts/run-agy.sh --brief "<brief-path>" --model gemini-4-hydrogen-high --category <cat> --depth 1 --run-dir "$RUN_DIR" --label "Antigravity: hydrogen (T<N>)"`.
    - **Outside Rex (or with `--no-rex`):** both wrappers fall back seamlessly to direct headless execution, or use native OpenCode / Antigravity subagents (`orch-sol`, `orch-astra`, `orch-sonnet`, `orch-reviewer`, `orch-hydrogen`).
    - Keep dispatch prompts short: point to the brief, `message-board.md`, and report path instead of pasting session history.
    - Instruct workers never to spawn subagents.
