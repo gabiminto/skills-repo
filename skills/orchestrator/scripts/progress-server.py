@@ -348,7 +348,11 @@ DASHBOARD_HTML = """<!doctype html>
 <html lang="en" data-theme="auto">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#0b0f14" media="(prefers-color-scheme: dark)" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <title>Orchestrator Progress</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -424,7 +428,8 @@ DASHBOARD_HTML = """<!doctype html>
   }
 
   * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; min-height: 100%; }
+  html, body { margin: 0; padding: 0; min-height: 100%; -webkit-text-size-adjust: 100%; overflow-x: clip; }
+  button, input, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 
   body {
     background: var(--bg);
@@ -440,7 +445,7 @@ DASHBOARD_HTML = """<!doctype html>
   .wrap {
     max-width: 1360px;
     margin: 0 auto;
-    padding: 0 24px 56px;
+    padding: 0 max(24px, env(safe-area-inset-right)) max(56px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
   }
 
   .topbar {
@@ -761,10 +766,105 @@ DASHBOARD_HTML = """<!doctype html>
     padding: 14px 16px;
     max-height: 420px;
     overflow: auto;
+    -webkit-overflow-scrolling: touch;
     font-family: var(--font-mono);
     font-size: var(--text-sm);
     line-height: 1.5;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* Mobile layout tuned for iPhone 15 Pro (393px) on Safari & Lens */
+  @media (max-width: 640px) {
+    .wrap {
+      padding: 0 max(14px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    }
+    .topbar {
+      padding: max(12px, env(safe-area-inset-top)) 0 12px;
+      margin-bottom: 16px;
+      gap: 10px;
+    }
+    .brand-block {
+      width: 100%;
+      gap: 4px 10px;
+    }
+    .run-meta {
+      width: 100%;
+      overflow-wrap: anywhere;
+    }
+    .nav-controls {
+      width: 100%;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .grid { gap: 14px; }
+    .section { padding: 16px; border-radius: 10px; }
+    .section-head { margin-bottom: 12px; }
+    .countdown-row {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .countdown-row > div:last-child { text-align: left !important; }
+    .meta-strip, .recovery-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px 14px;
+    }
+    .control-bar {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+    }
+    .control-bar .segmented, #leftTabs {
+      width: 100%;
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+    }
+    .segmented button {
+      min-height: 40px;
+      padding: 8px 6px;
+      text-align: center;
+    }
+    .btn {
+      min-height: 44px;
+      padding: 10px 14px;
+    }
+    input[type=datetime-local] {
+      width: 100%;
+      font-size: 16px;
+      min-height: 44px;
+      padding: 8px 12px;
+    }
+    .doc-viewer, pre.log-viewer {
+      max-height: 58dvh;
+      padding: 14px;
+      -webkit-overflow-scrolling: touch;
+      overflow-wrap: anywhere;
+    }
+    /* Transform 8-column waves table into zero-overflow stacked cards on mobile */
+    .waves-table thead { display: none; }
+    .waves-table, .waves-table tbody, .waves-table tr, .waves-table td { display: block; width: 100%; }
+    .waves-table tbody tr {
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .waves-table tbody tr:last-child { border-bottom: none; }
+    .waves-table tbody td {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 4px 0;
+      border-bottom: none;
+      text-align: right;
+    }
+    .waves-table tbody td[data-label]::before {
+      content: attr(data-label);
+      color: var(--muted);
+      font-weight: 500;
+      text-align: left;
+    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -847,7 +947,7 @@ DASHBOARD_HTML = """<!doctype html>
         <span class="muted" id="waveCount">0 recorded</span>
       </div>
       <div class="table-wrap">
-        <table>
+        <table class="waves-table">
           <thead>
             <tr>
               <th>Wave</th>
@@ -1175,14 +1275,14 @@ async function fetchState() {
   if (metrics.length) {
     tbody.innerHTML = metrics.slice().reverse().map(w => `
       <tr>
-        <td>#${esc(w.wave)}</td>
-        <td>${esc(w.ts)}</td>
-        <td>${esc(w.provider)}</td>
-        <td>${esc(w.mode)}</td>
-        <td><span class="cell-status ${w.success ? 'ok' : 'err'}">${w.success ? 'OK' : 'Failed'}</span></td>
-        <td><span class="cell-status ${w.progress ? 'ok' : 'neutral'}">${w.progress ? 'Yes' : 'No'}</span></td>
-        <td>${esc(w.duration_s)}s</td>
-        <td class="mono">${esc(w.head || '')}</td>
+        <td data-label="Wave">#${esc(w.wave)}</td>
+        <td data-label="Timestamp">${esc(w.ts)}</td>
+        <td data-label="Provider">${esc(w.provider)}</td>
+        <td data-label="Mode">${esc(w.mode)}</td>
+        <td data-label="Outcome"><span class="cell-status ${w.success ? 'ok' : 'err'}">${w.success ? 'OK' : 'Failed'}</span></td>
+        <td data-label="Progress"><span class="cell-status ${w.progress ? 'ok' : 'neutral'}">${w.progress ? 'Yes' : 'No'}</span></td>
+        <td data-label="Duration">${esc(w.duration_s)}s</td>
+        <td data-label="Commit" class="mono">${esc(w.head || '')}</td>
       </tr>`).join('');
   } else {
     tbody.innerHTML = '<tr><td colspan="8" class="muted">No waves recorded yet.</td></tr>';
