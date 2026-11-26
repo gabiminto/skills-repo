@@ -19,21 +19,29 @@ SESSION_ID=""
 LABEL=""
 LOG_FILE=""
 REX_FLAG=""
+PRIORITY=""
+CATEGORY=""
+DEPTH="1"
+RUN_DIR=""
 AUTO_APPROVE=true
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --agent)    AGENT="$2"; shift 2 ;;
-    --model|-m) MODEL="$2"; shift 2 ;;
-    --brief)    BRIEF_FILE="$2"; shift 2 ;;
-    --prompt|-p) PROMPT="$2"; shift 2 ;;
+    --agent)      AGENT="$2"; shift 2 ;;
+    --model|-m)   MODEL="$2"; shift 2 ;;
+    --brief)      BRIEF_FILE="$2"; shift 2 ;;
+    --prompt|-p)  PROMPT="$2"; shift 2 ;;
     --session|-s) SESSION_ID="$2"; shift 2 ;;
-    --label)    LABEL="$2"; shift 2 ;;
-    --log)      LOG_FILE="$2"; shift 2 ;;
-    --rex)      REX_FLAG="--rex"; shift ;;
-    --no-rex)   REX_FLAG="--no-rex"; shift ;;
-    --no-auto)  AUTO_APPROVE=false; shift ;;
-    *)          echo "Unknown argument: $1" >&2; exit 2 ;;
+    --label)      LABEL="$2"; shift 2 ;;
+    --log)        LOG_FILE="$2"; shift 2 ;;
+    --priority)   PRIORITY="$2"; shift 2 ;;
+    --category)   CATEGORY="$2"; shift 2 ;;
+    --depth)      DEPTH="$2"; shift 2 ;;
+    --run-dir)    RUN_DIR="$2"; shift 2 ;;
+    --rex)        REX_FLAG="--rex"; shift ;;
+    --no-rex)     REX_FLAG="--no-rex"; shift ;;
+    --no-auto)    AUTO_APPROVE=false; shift ;;
+    *)            echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
@@ -77,7 +85,20 @@ if [[ -n "$SESSION_ID" ]]; then
 fi
 CMD+=("$PROMPT")
 
-REX_ARGS=(--label "$LABEL" --cwd "$PWD")
+if [[ -z "$PRIORITY" && -z "$CATEGORY" ]]; then
+  case "$AGENT" in
+    orch-astra)    PRIORITY="critical" ;;
+    orch-sonnet)   PRIORITY="high" ;;
+    orch-reviewer) PRIORITY="normal" ;;
+    orch-sol)      PRIORITY="low" ;;
+    *)             PRIORITY="normal" ;;
+  esac
+fi
+
+REX_ARGS=(--label "$LABEL" --cwd "$PWD" --depth "$DEPTH")
+[[ -n "$PRIORITY" ]] && REX_ARGS+=(--priority "$PRIORITY")
+[[ -n "$CATEGORY" ]] && REX_ARGS+=(--category "$CATEGORY")
+[[ -n "$RUN_DIR" ]]  && REX_ARGS+=(--run-dir "$RUN_DIR")
 if [[ -n "$LOG_FILE" ]]; then
   REX_ARGS+=(--log "$LOG_FILE")
 fi

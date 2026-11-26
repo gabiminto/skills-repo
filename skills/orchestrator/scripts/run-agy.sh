@@ -20,6 +20,10 @@ CONVERSATION_ID=""
 LABEL=""
 LOG_FILE=""
 REX_FLAG=""
+PRIORITY="high"
+CATEGORY=""
+DEPTH="1"
+RUN_DIR=""
 EXTRA_FLAGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -31,6 +35,10 @@ while [[ $# -gt 0 ]]; do
     --conversation) CONVERSATION_ID="$2"; shift 2 ;;
     --label)        LABEL="$2"; shift 2 ;;
     --log)          LOG_FILE="$2"; shift 2 ;;
+    --priority)     PRIORITY="$2"; shift 2 ;;
+    --category)     CATEGORY="$2"; shift 2 ;;
+    --depth)        DEPTH="$2"; shift 2 ;;
+    --run-dir)      RUN_DIR="$2"; shift 2 ;;
     --rex)          REX_FLAG="--rex"; shift ;;
     --no-rex)       REX_FLAG="--no-rex"; shift ;;
     --dangerously-skip-permissions)
@@ -89,7 +97,10 @@ if [[ ${#EXTRA_FLAGS[@]} -gt 0 ]]; then
   CMD+=("${EXTRA_FLAGS[@]}")
 fi
 
-REX_ARGS=(--label "$LABEL" --cwd "$PWD" --log "$LOG_FILE")
+REX_ARGS=(--label "$LABEL" --cwd "$PWD" --log "$LOG_FILE" --depth "$DEPTH")
+[[ -n "$PRIORITY" ]] && REX_ARGS+=(--priority "$PRIORITY")
+[[ -n "$CATEGORY" ]] && REX_ARGS+=(--category "$CATEGORY")
+[[ -n "$RUN_DIR" ]]  && REX_ARGS+=(--run-dir "$RUN_DIR")
 if [[ -n "$REX_FLAG" ]]; then
   REX_ARGS+=("$REX_FLAG")
 fi

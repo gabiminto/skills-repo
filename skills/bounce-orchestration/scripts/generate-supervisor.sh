@@ -393,30 +393,62 @@ def wave(name: str, command: list[str], cutoff: float, mode: str, wave_num: int)
     started = time.monotonic()
 
     if use_rex and rex_bin:
-        inner_cmd = " ".join(shlex.quote(arg) for arg in (command + [prompt]))
-        shell_cmd = (
-            f"set -o pipefail; "
-            f"printf '=== %s ===\\n' {shlex.quote(label)}; "
-            f"{inner_cmd} 2>&1 | tee {shlex.quote(str(trace))}"
+        pane_mgr = next(
+            (
+                p for p in (
+                    Path.home() / ".agents/skills/orchestrator/scripts/rex-pane-manager.py",
+                    Path.home() / ".config/opencode/skills/orchestrator/scripts/rex-pane-manager.py",
+                    Path.home() / ".gemini/config/skills/orchestrator/scripts/rex-pane-manager.py",
+                )
+                if p.is_file()
+            ),
+            None,
         )
-        rex_cmd = [rex_bin, "run"]
-        session_id = os.environ.get("REX_SESSION", "").strip()
-        if session_id:
-            rex_cmd += ["-s", session_id]
-        rex_cmd += [
-            "--label", label,
-            "--focus=false",
-            "-c", str(ROOT),
-            "--keep-open",
-            "--wait",
-            "--",
-            "bash", "-lc", shell_cmd,
-        ]
-        process = subprocess.Popen(
-            rex_cmd, cwd=ROOT, stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True
-        )
+        if pane_mgr is not None:
+            prio = "normal" if mode == "review" else "high"
+            mgr_cmd = [
+                sys.executable, str(pane_mgr), "spawn",
+                "--label", label,
+                "--cwd", str(ROOT),
+                "--priority", prio,
+                "--depth", "1",
+                "--run-dir", str(RUN),
+                "--log", str(trace),
+                "--close-after", "600",
+                "--wait",
+                "--",
+                *(command + [prompt]),
+            ]
+            process = subprocess.Popen(
+                mgr_cmd, cwd=ROOT, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True
+            )
+        else:
+            inner_cmd = " ".join(shlex.quote(arg) for arg in (command + [prompt]))
+            shell_cmd = (
+                f"set -o pipefail; "
+                f"printf '=== %s ===\\n' {shlex.quote(label)}; "
+                f"{inner_cmd} 2>&1 | tee {shlex.quote(str(trace))}"
+            )
+            rex_cmd = [rex_bin, "run"]
+            session_id = os.environ.get("REX_SESSION", "").strip()
+            if session_id:
+                rex_cmd += ["-s", session_id]
+            rex_cmd += [
+                "--label", label,
+                "--focus=false",
+                "-c", str(ROOT),
+                "--keep-open",
+                "--wait",
+                "--",
+                "bash", "-lc", shell_cmd,
+            ]
+            process = subprocess.Popen(
+                rex_cmd, cwd=ROOT, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True
+            )
     else:
         output_file = trace.open("wb")
         process = subprocess.Popen(

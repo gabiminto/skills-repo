@@ -1,26 +1,41 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run a command inside a visible Rex pane when inside a Rex session (REX_SESSION set),
-# or fall back seamlessly to running the command directly.
+# Run a command inside a priority-weighted pane on the `Subagents` Rex tab
+# (via rex-pane-manager.py, max 10 panes/tab, compact zone for depth>=2,
+# 10-minute auto-close after finish), or fall back seamlessly to direct execution.
 #
 # Usage:
-#   bash scripts/run-in-rex.sh --label "OpenCode: orch-sol" [--cwd /path] [--log /path/to/out.log] [--no-rex] -- <cmd...>
+#   bash scripts/run-in-rex.sh --label "OpenCode: orch-sol" [--cwd /path] [--log /path/to/out.log] \
+#     [--priority critical|high|normal|low] [--category deep|standard|review|quick] [--depth 1] \
+#     [--run-dir .opencode-orch/<run-id>] [--close-after 600] [--rex|--no-rex] -- <cmd...>
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 LABEL="Orchestrator Agent"
 WORK_DIR="$PWD"
 LOG_FILE=""
 USE_REX="auto"
+PRIORITY=""
+CATEGORY=""
+DEPTH="1"
+RUN_DIR=""
+CLOSE_AFTER="600"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --label)  LABEL="$2"; shift 2 ;;
-    --cwd|-c) WORK_DIR="$2"; shift 2 ;;
-    --log)    LOG_FILE="$2"; shift 2 ;;
-    --rex)    USE_REX="true"; shift ;;
-    --no-rex) USE_REX="false"; shift ;;
-    --)       shift; break ;;
-    *)        echo "Unknown argument: $1" >&2; exit 2 ;;
+    --label)       LABEL="$2"; shift 2 ;;
+    --cwd|-c)      WORK_DIR="$2"; shift 2 ;;
+    --log)         LOG_FILE="$2"; shift 2 ;;
+    --priority)    PRIORITY="$2"; shift 2 ;;
+    --category)    CATEGORY="$2"; shift 2 ;;
+    --depth)       DEPTH="$2"; shift 2 ;;
+    --run-dir)     RUN_DIR="$2"; shift 2 ;;
+    --close-after) CLOSE_AFTER="$2"; shift 2 ;;
+    --rex)         USE_REX="true"; shift ;;
+    --no-rex)      USE_REX="false"; shift ;;
+    --)            shift; break ;;
+    *)             echo "Unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
@@ -71,31 +86,33 @@ elif [[ "$USE_REX" == "auto" && -n "$REX_BIN" ]] && rex_server_reachable "$REX_B
   SHOULD_USE_REX=true
 fi
 
-if [[ "$SHOULD_USE_REX" == "true" ]]; then
-  REX_ARGS=(run)
-  if [[ -n "${REX_SESSION:-}" ]]; then
-    REX_ARGS+=(-s "$REX_SESSION")
+if [[ "$SHOULD_USE_REX" == "true" && -f "${SCRIPT_DIR}/rex-pane-manager.py" ]] && command -v python3 >/dev/null 2>&1; then
+  MGR_ARGS=(
+    spawn
+    --label "$LABEL"
+    --cwd "$WORK_DIR"
+    --depth "$DEPTH"
+    --close-after "$CLOSE_AFTER"
+    --wait
+  )
+  [[ -n "$PRIORITY" ]] && MGR_ARGS+=(--priority "$PRIORITY")
+  [[ -n "$CATEGORY" ]] && MGR_ARGS+=(--category "$CATEGORY")
+  [[ -n "$RUN_DIR" ]]  && MGR_ARGS+=(--run-dir "$RUN_DIR")
+  [[ -n "$LOG_FILE" ]] && MGR_ARGS+=(--log "$LOG_FILE")
+  set +e
+  python3 "${SCRIPT_DIR}/rex-pane-manager.py" "${MGR_ARGS[@]}" -- "$@"
+  rc=$?
+  set -e
+  # Exit 125 signals Rex pane launch wasn't possible -> fall through to direct execution
+  if [[ "$rc" -ne 125 ]]; then
+    exit "$rc"
   fi
-  REX_ARGS+=(--label "$LABEL" --focus=false -c "$WORK_DIR" --keep-open --wait --)
+fi
 
-  if [[ -n "$LOG_FILE" ]]; then
-    mkdir -p "$(dirname "$LOG_FILE")"
-    # Run inside bash with pipefail so output streams live in the Rex pane AND is saved to LOG_FILE.
-    exec "$REX_BIN" "${REX_ARGS[@]}" bash -lc '
-      set -euo pipefail
-      log_file="$1"; shift
-      printf "=== %s ===\n" "$1"; shift
-      "$@" 2>&1 | tee "$log_file"
-    ' _ "$LOG_FILE" "$LABEL" "$@"
-  else
-    exec "$REX_BIN" "${REX_ARGS[@]}" "$@"
-  fi
+cd "$WORK_DIR"
+if [[ -n "$LOG_FILE" ]]; then
+  mkdir -p "$(dirname "$LOG_FILE")"
+  "$@" 2>&1 | tee "$LOG_FILE"
 else
-  cd "$WORK_DIR"
-  if [[ -n "$LOG_FILE" ]]; then
-    mkdir -p "$(dirname "$LOG_FILE")"
-    "$@" 2>&1 | tee "$LOG_FILE"
-  else
-    exec "$@"
-  fi
+  exec "$@"
 fi

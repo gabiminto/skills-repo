@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""Dynamic priority-weighted Rex pane manager for Orchestrator subagents.
+
+Manages dedicated `Subagents` tabs in Rex (max 10 panes per tab, spilling into
+`Subagents 2`, `Subagents 3`, ...) with:
+- Dynamic growth: starts large (100% -> split -> ...) and subdivides as agents arrive
+- Non-uniform geometry: staggered asymmetric split ratios (42-60%) so edges don't line up rigidly
+- Priority + depth weighting: direct subagents (depth=1) outrank sub-subagents (depth>=2)
+- Dedicated compact zone: sub-subagents (depth>=2) always land in a compact lower zone
+  so parent subagent panes stay large and readable
+- Zero-token 10-minute auto-close: finished panes stay open 10m (Enter=close now,
+  Ctrl+C=keep open in interactive shell) while returning immediately to --wait callers
+
+Zero third-party dependencies — Python 3.9+ stdlib only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+PRIORITY_WEIGHTS = {
+    "critical": 4.0,
+    "high": 3.0,
+    "normal": 2.0,
+    "low": 1.0,
+}
+
+CATEGORY_TO_PRIORITY = {
+    "deep": "critical",
+    "standard": "high",
+    "visual-engineering": "high",
+    "review": "normal",
+    "quick": "low",
+}
+
+MAX_PANES_PER_TAB = 10
+
+
+def find_rex() -> str | None:
+    found = shutil.which("rex")
+    if found:
+        return found
+    candidates = [
+        Path.home() / "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex",
+        Path("/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"),
+        Path("/Applications/Rex Beta.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"),
+    ]
+    for p in candidates:
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    return None
+
+
+def rex_reachable(rex_bin: str) -> bool:
+    if os.environ.get("REX_SESSION"):
+        return True
+    for probe in ([rex_bin, "list"], [rex_bin, "session", "list"]):
+        try:
+            res = subprocess.run(probe, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+            if res.returncode == 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return False
+
+
+def compute_score(priority: str, depth: int) -> float:
+    base = PRIORITY_WEIGHTS.get(priority, 2.0)
+    return round(base - max(0, depth - 1) * 2.5, 2)
+
+
+def default_state_path(run_dir: str | None) -> Path:
+    if run_dir:
+        p = Path(run_dir).resolve()
+        p.mkdir(parents=True, exist_ok=True)
+        return p / "rex-panes.json"
+    sess = os.environ.get("REX_SESSION", "default").replace("/", "_")
+    return Path(tempfile.gettempdir()) / f"rex-subagents-{sess}.json"
+
+
+def load_state(state_path: Path) -> dict:
+    if not state_path.is_file():
+        return {"tabs": []}
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("tabs"), list):
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {"tabs": []}
+
+
+def save_state(state_path: Path, data: dict) -> None:
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def live_rex_blocks(rex_bin: str) -> set[str] | None:
+    """Query Rex for currently open block IDs, or return None if unavailable."""
+    session = os.environ.get("REX_SESSION", "").strip()
+    cmds = [
+        [rex_bin, "list", "--json"],
+        [rex_bin, "block", "ls", "--json"],
+    ]
+    if session:
+        cmds = [
+            [rex_bin, "list", "-s", session, "--json"],
+            [rex_bin, "block", "ls", "-s", session, "--json"],
+            *cmds,
+        ]
+    for cmd in cmds:
+        try:
+            out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, text=True, timeout=4)
+            parsed = json.loads(out)
+            ids: set[str] = set()
+
+            def walk(obj):
+                if isinstance(obj, dict):
+                    for k, v in obj.items():
+                        if k in ("id", "block_id") and isinstance(v, str) and ("block:" in v or len(v) >= 8):
+                            ids.add(v)
+                        walk(v)
+                elif isinstance(obj, list):
+                    for item in obj:
+                        walk(item)
+
+            walk(parsed)
+            if ids:
+                return ids
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+            continue
+    return None
+
+
+def prune_tabs(state: dict, rex_bin: str | None) -> None:
+    """Remove blocks that have already closed or passed their auto-close expiry."""
+    now = time.time()
+    live_ids = live_rex_blocks(rex_bin) if rex_bin else None
+
+    cleaned_tabs = []
+    for tab in state.get("tabs", []):
+        kept_blocks = []
+        for blk in tab.get("blocks", []):
+            bid = blk.get("block_id", "")
+            expires_at = blk.get("expires_at")
+            if expires_at and now >= expires_at:
+                continue
+            if live_ids is not None and bid and bid not in live_ids:
+                continue
+            kept_blocks.append(blk)
+        if kept_blocks:
+            tab["blocks"] = kept_blocks
+            cleaned_tabs.append(tab)
+    state["tabs"] = cleaned_tabs
+
+
+def choose_split_plan(tab: dict, score: float, depth: int) -> tuple[str, str, int, str]:
+    """Choose (anchor_block_id, direction, pct, zone) with non-uniform geometry.
+
+    - Sub-subagents (depth >= 2) always route to the dedicated `compact` zone.
+    - Direct subagents (depth == 1) dynamically subdivide the `main` zone, with
+      higher-priority tasks claiming a larger percentage of the split and staggered
+      ratios so pane edges look intentionally non-uniform.
+    """
+    blocks = tab["blocks"]
+    count = len(blocks)
+    compact_blocks = [b for b in blocks if b.get("zone") == "compact"]
+    main_blocks = [b for b in blocks if b.get("zone") != "compact"] or blocks
+
+    # Dedicated compact zone for sub-subagents (depth >= 2)
+    if depth >= 2:
+        if not compact_blocks:
+            # Carve out the compact zone from the lowest-priority main block
+            anchor = min(main_blocks, key=lambda b: (b.get("score", 2.0), -b.get("splits", 0)))
+            return anchor["block_id"], "below", 34, "compact"
+        # Subdivide least-split compact block with non-uniform staggered ratios
+        anchor = min(compact_blocks, key=lambda b: (b.get("splits", 0), b.get("created_at", 0)))
+        direction = "right" if (anchor.get("splits", 0) % 2 == 0) else "below"
+        staggered = [46, 53, 44, 56, 48]
+        pct = staggered[len(compact_blocks) % len(staggered)]
+        return anchor["block_id"], direction, pct, "compact"
+
+    # Main zone for direct subagents (depth == 1)
+    if count == 1:
+        anchor = main_blocks[0]
+        delta = score - anchor.get("score", 2.0)
+        # Non-uniform initial split (never a flat 50/50)
+        if delta > 0:
+            pct = 58
+        elif delta < 0:
+            pct = 42
+        else:
+            pct = 46
+        return anchor["block_id"], "right", pct, "main"
+
+    # Prefer splitting the least-subdivided, lowest-priority main block
+    anchor = min(main_blocks, key=lambda b: (b.get("splits", 0), b.get("score", 2.0)))
+    splits = anchor.get("splits", 0)
+    direction = "below" if (splits % 2 == 0) else "right"
+
+    delta = score - anchor.get("score", 2.0)
+    base_ratios = [44, 54, 41, 48, 57, 43]
+    pct = base_ratios[count % len(base_ratios)]
+    if delta >= 1.5:
+        pct = min(62, pct + 10)
+    elif delta <= -1.5:
+        pct = max(34, pct - 8)
+
+    return anchor["block_id"], direction, pct, "main"
+
+
+def build_wrapper_command(
+    cmd: list[str],
+    label: str,
+    priority: str,
+    depth: int,
+    log_file: str | None,
+    sentinel_file: Path | None,
+    state_path: Path,
+    close_after: int,
+) -> list[str]:
+    """Wrap the agent command so it logs output, signals --wait immediately, and auto-closes after 10m."""
+    mgr_py = str(Path(__file__).resolve())
+    inner = " ".join(shlex.quote(c) for c in cmd)
+    log_q = shlex.quote(log_file or "")
+    sent_q = shlex.quote(str(sentinel_file) if sentinel_file else "")
+    state_q = shlex.quote(str(state_path))
+    mgr_q = shlex.quote(mgr_py)
+    label_q = shlex.quote(label)
+    prio_q = shlex.quote(priority)
+
+    script = f"""
+set -o pipefail
+printf '=== %s [priority=%s depth={depth}] ===\\n' {label_q} {prio_q}
+LOG_FILE={log_q}
+if [[ -n "$LOG_FILE" ]]; then
+  mkdir -p "$(dirname "$LOG_FILE")"
+  {inner} 2>&1 | tee "$LOG_FILE"
+  rc=${{PIPESTATUS[0]}}
+else
+  {inner}
+  rc=$?
+fi
+if [[ -n {sent_q} ]]; then
+  printf '%s\\n' "$rc" > {sent_q}
+fi
+python3 {mgr_q} mark-done --state {state_q} --block "${{REX_BLOCK:-}}" --exit-code "$rc" --close-after {close_after} 2>/dev/null || true
+mins=$(( ({close_after} + 59) / 60 ))
+printf '\\n=== Finished (exit %d) — auto-closing pane in %dm (Enter=close now, Ctrl+C=keep open) ===\\n' "$rc" "$mins"
+trap 'printf "\\nKeeping pane open.\\n"; exec "${{SHELL:-/bin/bash}}"' INT
+if [[ -r /dev/tty ]]; then
+  read -r -t {close_after} _ </dev/tty || true
+else
+  sleep {close_after}
+fi
+exit "$rc"
+""".strip()
+
+    return ["bash", "-lc", script]
+
+
+def parse_creation_ids(stdout: str) -> tuple[str, str]:
+    """Return (block_id, window_id) from rex run/split --json output."""
+    try:
+        parsed = json.loads(stdout)
+        if isinstance(parsed, dict):
+            bids = parsed.get("block_ids") or []
+            block_id = str(bids[0]) if bids else str(parsed.get("block_id") or parsed.get("id") or "")
+            window_id = str(parsed.get("window_id") or "")
+            if block_id:
+                return block_id, window_id
+    except json.JSONDecodeError:
+        pass
+    return f"unknown-{time.time_ns()}", ""
+
+
+def set_window_label(rex_bin: str, window_id: str, label: str) -> None:
+    """Best-effort label the Rex tab (window) e.g. 'Subagents' or 'Subagents 2'."""
+    if not window_id or not label:
+        return
+    session = os.environ.get("REX_SESSION", "").strip()
+    lua = (
+        f'rex.session.set_window_label{{ window_id = {json.dumps(window_id)}, '
+        f'label = {json.dumps(label)} }}'
+    )
+    cmd = [rex_bin, "do"]
+    if session:
+        cmd += ["-s", session]
+    cmd += ["-e", lua]
+    try:
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def cmd_spawn(args: argparse.Namespace) -> int:
+    rex_bin = find_rex()
+    if not rex_bin or not rex_reachable(rex_bin):
+        print("Error: Rex Server is not reachable.", file=sys.stderr)
+        return 125
+
+    priority = args.priority
+    if not priority and args.category:
+        priority = CATEGORY_TO_PRIORITY.get(args.category, "normal")
+    priority = priority or "normal"
+    depth = max(1, args.depth)
+    score = compute_score(priority, depth)
+
+    state_path = default_state_path(args.run_dir)
+    lock_path = state_path.with_suffix(".lock")
+    sentinel_file: Path | None = None
+    if args.wait:
+        fd, spath = tempfile.mkstemp(prefix="rex-pane-done-", suffix=".rc")
+        os.close(fd)
+        os.unlink(spath)
+        sentinel_file = Path(spath)
+
+    wrapped = build_wrapper_command(
+        cmd=args.command,
+        label=args.label,
+        priority=priority,
+        depth=depth,
+        log_file=args.log,
+        sentinel_file=sentinel_file,
+        state_path=state_path,
+        close_after=args.close_after,
+    )
+
+    session = os.environ.get("REX_SESSION", "").strip()
+    block_id = ""
+
+    with lock_path.open("w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        state = load_state(state_path)
+        prune_tabs(state, rex_bin)
+
+        # Find first Subagents tab with < MAX_PANES_PER_TAB live blocks
+        target_tab = None
+        for tab in state["tabs"]:
+            if len(tab.get("blocks", [])) < MAX_PANES_PER_TAB:
+                target_tab = tab
+                break
+
+        if target_tab is None:
+            tab_num = len(state["tabs"]) + 1
+            tab_name = "Subagents" if tab_num == 1 else f"Subagents {tab_num}"
+            rex_cmd = [rex_bin, "run"]
+            if session:
+                rex_cmd += ["-s", session]
+            rex_cmd += [
+                "--label", args.label,
+                "--focus=false",
+                "-c", args.cwd,
+                "--json",
+                "--",
+                *wrapped,
+            ]
+            res = subprocess.run(rex_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if res.returncode != 0:
+                print(f"Warning: rex run failed ({res.stderr.strip()}); falling back.", file=sys.stderr)
+                return 125
+            block_id, window_id = parse_creation_ids(res.stdout)
+            set_window_label(rex_bin, window_id, tab_name)
+            new_tab = {
+                "name": tab_name,
+                "window_id": window_id,
+                "blocks": [{
+                    "block_id": block_id,
+                    "label": args.label,
+                    "priority": priority,
+                    "depth": depth,
+                    "score": score,
+                    "zone": "compact" if depth >= 2 else "main",
+                    "splits": 0,
+                    "status": "running",
+                    "created_at": time.time(),
+                }],
+            }
+            state["tabs"].append(new_tab)
+            save_state(state_path, state)
+        else:
+            anchor_id, direction, pct, zone = choose_split_plan(target_tab, score, depth)
+            rex_cmd = [rex_bin, "split"]
+            if session:
+                rex_cmd += ["-s", session]
+            rex_cmd += [
+                "-b", anchor_id,
+                "--split", direction,
+                "--size", str(pct),
+                "--label", args.label,
+                "--focus=false",
+                "-c", args.cwd,
+                "--json",
+                "--",
+                *wrapped,
+            ]
+            res = subprocess.run(rex_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if res.returncode != 0:
+                # Fallback to a fresh Subagents tab if the anchor block disappeared
+                tab_num = len(state["tabs"]) + 1
+                tab_name = "Subagents" if tab_num == 1 else f"Subagents {tab_num}"
+                fb_cmd = [rex_bin, "run"]
+                if session:
+                    fb_cmd += ["-s", session]
+                fb_cmd += ["--label", args.label, "--focus=false", "-c", args.cwd, "--json", "--", *wrapped]
+                res = subprocess.run(fb_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                if res.returncode != 0:
+                    print(f"Warning: rex split/run failed ({res.stderr.strip()}).", file=sys.stderr)
+                    return 125
+                block_id, window_id = parse_creation_ids(res.stdout)
+                set_window_label(rex_bin, window_id, tab_name)
+                state["tabs"].append({
+                    "name": tab_name,
+                    "window_id": window_id,
+                    "blocks": [{
+                        "block_id": block_id,
+                        "label": args.label,
+                        "priority": priority,
+                        "depth": depth,
+                        "score": score,
+                        "zone": zone,
+                        "splits": 0,
+                        "status": "running",
+                        "created_at": time.time(),
+                    }],
+                })
+            else:
+                block_id, _wid = parse_creation_ids(res.stdout)
+                for b in target_tab["blocks"]:
+                    if b["block_id"] == anchor_id:
+                        b["splits"] = b.get("splits", 0) + 1
+                        break
+                target_tab["blocks"].append({
+                    "block_id": block_id,
+                    "label": args.label,
+                    "priority": priority,
+                    "depth": depth,
+                    "score": score,
+                    "zone": zone,
+                    "splits": 0,
+                    "status": "running",
+                    "created_at": time.time(),
+                })
+            save_state(state_path, state)
+
+    if not args.wait:
+        print(block_id)
+        return 0
+
+    # Wait until the agent writes its exit code to sentinel_file (returns immediately,
+    # while the Rex pane stays open for 10m to auto-close!)
+    assert sentinel_file is not None
+    try:
+        while not sentinel_file.exists():
+            time.sleep(0.5)
+        rc_text = sentinel_file.read_text(encoding="utf-8").strip()
+        return int(rc_text) if rc_text.lstrip("-").isdigit() else 0
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        try:
+            sentinel_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def cmd_mark_done(args: argparse.Namespace) -> int:
+    state_path = Path(args.state)
+    if not state_path.is_file() or not args.block:
+        return 0
+    lock_path = state_path.with_suffix(".lock")
+    with lock_path.open("w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        state = load_state(state_path)
+        now = time.time()
+        for tab in state.get("tabs", []):
+            for blk in tab.get("blocks", []):
+                if blk.get("block_id") == args.block:
+                    blk["status"] = "ok" if args.exit_code == 0 else "failed"
+                    blk["exit_code"] = args.exit_code
+                    blk["finished_at"] = now
+                    blk["expires_at"] = now + args.close_after
+        save_state(state_path, state)
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    state_path = default_state_path(args.run_dir)
+    rex_bin = find_rex()
+    state = load_state(state_path)
+    prune_tabs(state, rex_bin)
+    save_state(state_path, state)
+    print(json.dumps(state, indent=2))
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Priority-weighted Rex Subagents pane manager")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_sp = sub.add_parser("spawn")
+    p_sp.add_argument("--label", required=True)
+    p_sp.add_argument("--cwd", default=os.getcwd())
+    p_sp.add_argument("--priority", choices=("critical", "high", "normal", "low"), default="")
+    p_sp.add_argument("--category", default="")
+    p_sp.add_argument("--depth", type=int, default=1)
+    p_sp.add_argument("--run-dir", default="")
+    p_sp.add_argument("--log", default="")
+    p_sp.add_argument("--close-after", type=int, default=600)
+    p_sp.add_argument("--wait", action="store_true")
+    p_sp.add_argument("command", nargs=argparse.REMAINDER)
+
+    p_md = sub.add_parser("mark-done")
+    p_md.add_argument("--state", required=True)
+    p_md.add_argument("--block", required=True)
+    p_md.add_argument("--exit-code", type=int, default=0)
+    p_md.add_argument("--close-after", type=int, default=600)
+
+    p_st = sub.add_parser("status")
+    p_st.add_argument("--run-dir", default="")
+
+    args = parser.parse_args()
+    if args.cmd == "spawn":
+        if args.command and args.command[0] == "--":
+            args.command = args.command[1:]
+        if not args.command:
+            print("Error: provide a command after '--'.", file=sys.stderr)
+            return 2
+        return cmd_spawn(args)
+    if args.cmd == "mark-done":
+        return cmd_mark_done(args)
+    return cmd_status(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
