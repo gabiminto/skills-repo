@@ -14,7 +14,8 @@ Coordinate complex, multi-step coding work from a single lead session (typically
 
 - **Plan first, then execute.** Present a concise plan with task categories and wait for user approval before dispatching workers or editing code.
 - **Keep the lead lean.** Hand requirements, diffs, and reports through files in `.opencode-orch/<run-id>/` and cap worker chat replies at ~30 lines.
-- **Show agents in Rex panes.** When running inside Rex (`REX_SESSION` set), launch GPT/Anthropic workers in labeled OpenCode Rex panes (`scripts/run-opencode.sh`), Google Gemini workers in labeled Antigravity CLI Rex panes (`scripts/run-agy.sh`), and a live Progress Update Server pane (`scripts/start-progress-server.sh`).
+- **Show agents in Rex panes.** Whenever Rex Server is reachable, launch the Progress Update Server (`scripts/start-progress-server.sh`) and route subagents into the `Subagents` tab via `scripts/run-opencode.sh` / `scripts/run-agy.sh` (which use `scripts/rex-pane-manager.py` with 10m auto-close).
+- **Hand off between phases instead of compacting.** When switching phases (research -> implementation -> review) or branching a parallel track, write a crisp `handoff.md` or fork a fresh session rather than letting one thread compact mid-task.
 - **Hybrid dispatch with strict boundaries.** Run 2-3 genuinely disjoint modules in parallel; serialize shared contracts, glue files, and dependent steps.
 - **Verify, never trust self-reports.** Require honest evidence tags (`direct`, `proxy`, `local`, `blocked`) and check real `git status` and command output yourself.
 - **Never leave broken code.** You may use up to the full 5-hour usage window, provided you reserve enough headroom to finish in-flight tasks, verify tests/builds, commit clean state, and write `handoff.md`.
@@ -107,6 +108,7 @@ For each ready wave:
 - **Clean-context review:** For non-trivial changes, dispatch `orch-reviewer` (read-only) with **only** the task brief, report path, and git diff range (`BASE..HEAD`) - **never paste your own reasoning or assumptions** so the reviewer stays independent. Prefer a different model family than the implementer when quota allows.
 - **Anti-ping-pong fix loop:** If the reviewer flags real spec gaps or bugs, send a scoped fix pass back to the implementer (cap at 2 rounds before escalating to `deep` or asking the user). If 2+ rounds uncover defects in the same subsystem, stop patching one line at a time: write out the full invariant, fix every face at once, and run one review.
 - **Post-wave integration check:** Run the project's test/build command after integrating each parallel wave to catch cross-task conflicts early.
+- **Visual verification for UI work:** For `visual-engineering` tasks, require workers and `orch-reviewer` to render the page/component and visually inspect actual desktop and mobile screenshots before closing the task.
 - **Reviewer-only closure:** Flip a task from `ready-for-review` to `done` in `ledger.md` (with its commit SHA) **only** after verification passes and (for non-trivial tasks) `orch-reviewer` returns `APPROVED`.
 - **Capability-first wave update:** When reporting progress to the user, lead with what the user can now do (delivered capability) rather than raw commit or line counts.
 - After compaction, trust `ledger.md`, `message-board.md`, and `git log` over memory.
@@ -123,6 +125,6 @@ Re-run `bash scripts/check-usage.sh` between waves (or whenever a provider retur
 
 - **Never parallelize two writers on the same file or shared glue.** Serialize shared contracts first.
 - **Never skip `ledger.md` updates.** Compaction erases conversation memory; the ledger prevents re-running finished tasks.
-- **Do not use Gemini 4 Neon yet.** It is currently unavailable in the user's `agy` CLI; stick to `gemini-4-hydrogen-*` until enabled in `references/model-routing.md`.
+- **Auto-detect Gemini 4 Neon:** `scripts/run-agy.sh --model auto` (or any `neon` slug) automatically uses `gemini-4-neon-*` as soon as `agy models` exposes it, falling back cleanly to `gemini-4-hydrogen-high` until then.
 - **Handle missing `openusage` gracefully.** If `openusage` is unavailable or returns stale/empty data, tell the user briefly and continue using the default category chains.
 - **Never invert `remaining` vs. `used` quota.** Antigravity (`agy -p /usage`) reports **remaining** quota (`100%` = full/unused, `0%` = exhausted). Always read the field name and `check-usage.sh` header before deciding to wind down.

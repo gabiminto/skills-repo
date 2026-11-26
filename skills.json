@@ -59,21 +59,6 @@
       }
     },
     {
-      "name": "firecrawl-cli",
-      "check_cmd": "firecrawl",
-      "description": "Firecrawl CLI for web scraping, search, and crawling skills",
-      "required_by": ["firecrawl-cli", "firecrawl-workflows"],
-      "install": {
-        "npm": "npm install -g firecrawl-cli"
-      },
-      "upgrade": {
-        "npm": "npm install -g firecrawl-cli@latest"
-      },
-      "uninstall": {
-        "npm": "npm uninstall -g firecrawl-cli"
-      }
-    },
-    {
       "name": "limrun-cli",
       "check_cmd": "lim",
       "description": "Limrun CLI for remote Xcode builds and iOS simulators",
@@ -160,22 +145,6 @@
       "ref": "main",
       "subpath": "skills/limrun-xcode",
       "mode": "single"
-    },
-    {
-      "name": "firecrawl-cli",
-      "type": "git",
-      "repo": "https://github.com/firecrawl/cli.git",
-      "ref": "main",
-      "subpath": "skills",
-      "mode": "collection"
-    },
-    {
-      "name": "firecrawl-workflows",
-      "type": "git",
-      "repo": "https://github.com/firecrawl/skills.git",
-      "ref": "main",
-      "subpath": "skills/workflows",
-      "mode": "collection"
     },
     {
       "name": "rex",

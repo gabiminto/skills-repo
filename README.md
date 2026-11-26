@@ -7,7 +7,7 @@ Instead of copying third-party skills into git and letting them go stale, this r
 - **Custom and local skills** live in `skills/` and stay versioned here.
 - **External skills** live in `skills.json` and get cloned into a git-ignored `.external-skills/` folder straight from their upstream repos.
 - **OpenCode & OpenUsage configs** live in `configs/{opencode,openusage}/` and symlink into `~/.config/` with automatic `.bak` backups and secret scanning on import.
-- **CLI dependencies** (`opencode`, `agy`, `openusage`, `firecrawl-cli`, `lim`, `gemini-api`) are listed in `skills.json`, checked before installing, synced only when the list changes, and upgraded once a week.
+- **CLI dependencies** (`opencode`, `agy`, `openusage`, `lim`, `gemini-api`) are listed in `skills.json`, checked before installing, synced only when the list changes, and upgraded once a week.
 
 ## Getting Started
 
@@ -98,14 +98,13 @@ Logs stay trimmed to 200 lines in `~/.local/state/skills-hub/sync.log` and `~/.l
 - **`yab-browser`**: Drives the Yab browser on macOS via its CLI/MCP tools.
 
 ### Upstream Skills (`skills.json`)
-- **Git repos:** `find-skills` ([vercel-labs/skills](https://github.com/vercel-labs/skills)), `gemini-frontend-design` ([google-gemini/demolab](https://github.com/google-gemini/demolab)), `draw-icons` ([ronykax/skills](https://github.com/ronykax/skills)), `humanizer` ([blader/humanizer](https://github.com/blader/humanizer)), `codehygiene` ([brianbell-x/codehygiene](https://github.com/brianbell-x/codehygiene)), `write-swift` ([emilkowalski/skills](https://github.com/emilkowalski/skills)), `limrun-xcode` ([limrun-inc/skills](https://github.com/limrun-inc/skills)), `firecrawl-cli` ([firecrawl/cli](https://github.com/firecrawl/cli)), and `firecrawl-workflows` ([firecrawl/skills](https://github.com/firecrawl/skills)).
+- **Git repos:** `find-skills` ([vercel-labs/skills](https://github.com/vercel-labs/skills)), `gemini-frontend-design` ([google-gemini/demolab](https://github.com/google-gemini/demolab)), `draw-icons` ([ronykax/skills](https://github.com/ronykax/skills)), `humanizer` ([blader/humanizer](https://github.com/blader/humanizer)), `codehygiene` ([brianbell-x/codehygiene](https://github.com/brianbell-x/codehygiene)), `write-swift` ([emilkowalski/skills](https://github.com/emilkowalski/skills)), and `limrun-xcode` ([limrun-inc/skills](https://github.com/limrun-inc/skills)).
 - **CLI setup:** `rex` (`rex skill setup`). Warns cleanly and continues if `rex` isn't installed.
 
 ### Tracked Dependencies (`skills.json`)
 - `opencode` ([OpenCode V2](https://github.com/anomalyco/opencode))
 - `antigravity` / `agy` ([Google Antigravity CLI](https://antigravity.google/docs/install/))
 - `openusage` ([OpenUsage CLI](https://github.com/janekbaraniewski/openusage))
-- `firecrawl-cli` ([Firecrawl CLI](https://www.npmjs.com/package/firecrawl-cli))
 - `limrun-cli` (`lim`)
 - `gemini-api` ([Gemini API CLI](https://github.com/google-gemini/gemini-api-cli))
 

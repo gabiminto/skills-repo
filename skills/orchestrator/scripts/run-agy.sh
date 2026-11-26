@@ -52,17 +52,27 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# Guardrail: Gemini 4 Neon is disabled until available in the user's agy CLI.
-if [[ "$MODEL" == *"neon"* ]]; then
-  echo "Error: Gemini 4 Neon ($MODEL) is currently disabled. Use a gemini-4-hydrogen-* slug instead." >&2
-  exit 2
-fi
-
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
 
 if ! command -v agy >/dev/null 2>&1; then
   echo "Error: agy CLI not found on PATH." >&2
   exit 127
+fi
+
+# Auto-use Gemini 4 Neon whenever `agy models` exposes it; fall back cleanly to Hydrogen until then.
+if [[ "$MODEL" == "auto" || "$MODEL" == *"neon"* ]]; then
+  AGY_MODELS="$(agy models 2>/dev/null || true)"
+  if [[ "$MODEL" == "auto" ]]; then
+    NEON_MATCH="$(printf '%s\n' "$AGY_MODELS" | grep -Eo 'gemini-4-neon[a-z0-9-]*' | head -n 1 || true)"
+    if [[ -n "$NEON_MATCH" ]]; then
+      MODEL="$NEON_MATCH"
+    else
+      MODEL="gemini-4-hydrogen-high"
+    fi
+  elif ! printf '%s\n' "$AGY_MODELS" | grep -Fq "$MODEL"; then
+    echo "Note: $MODEL is not listed in 'agy models' yet; falling back to gemini-4-hydrogen-high." >&2
+    MODEL="gemini-4-hydrogen-high"
+  fi
 fi
 
 if [[ -n "$BRIEF_FILE" ]]; then
