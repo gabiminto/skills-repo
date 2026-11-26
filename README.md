@@ -7,7 +7,7 @@ Instead of copying third-party skills into git and letting them go stale, this r
 - **Custom and local skills** live in `skills/` and stay versioned here.
 - **External skills** live in `skills.json` and get cloned into a git-ignored `.external-skills/` folder straight from their upstream repos.
 - **OpenCode & OpenUsage configs** live in `configs/{opencode,openusage}/` and symlink into `~/.config/` with automatic `.bak` backups and secret scanning on import.
-- **CLI dependencies** (`opencode`, `agy`, `openusage`, `lim`, `gemini-api`) are listed in `skills.json`, checked before installing, synced only when the list changes, and upgraded once a week.
+- **CLI dependencies** (`opencode`, `agy`, `codexbar`, `lim`, `gemini-api`) are listed in `skills.json`, checked before installing, synced only when the list changes, and upgraded once a week.
 
 ## Getting Started
 
@@ -104,7 +104,7 @@ Logs stay trimmed to 200 lines in `~/.local/state/skills-hub/sync.log` and `~/.l
 ### Tracked Dependencies (`skills.json`)
 - `opencode` ([OpenCode V2](https://github.com/anomalyco/opencode))
 - `antigravity` / `agy` ([Google Antigravity CLI](https://antigravity.google/docs/install/))
-- `openusage` ([OpenUsage CLI](https://github.com/janekbaraniewski/openusage))
+- `codexbar` ([CodexBar CLI](https://github.com/steipete/CodexBar))
 - `limrun-cli` (`lim`)
 - `gemini-api` ([Gemini API CLI](https://github.com/google-gemini/gemini-api-cli))
 

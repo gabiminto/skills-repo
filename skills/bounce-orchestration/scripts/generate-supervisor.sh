@@ -133,7 +133,8 @@ GEMINI += ["--mode", "auto", "--output-format", "stream-json", "-p"]
 
 SOL = ["opencode", "run", "--auto", "--archived", "--model", SOL_MODEL,
        "--format", "json", "--title", "Bounce orchestration wave"]
-os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{Path.home()}/.local/bin:{os.environ['PATH']}"
+os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:{Path.home()}/.local/bin:{os.environ['PATH']}"
+os.environ.setdefault("CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "1")
 
 
 def find_rex() -> str | None:
@@ -303,18 +304,20 @@ def gemini_quota():
     return usable, detail
 
 
+def _codexbar_codex_usage() -> dict:
+    raw = query("codexbar", "usage", "--provider", "codex", "--format", "json")
+    parsed = json.loads(raw)
+    items = parsed if isinstance(parsed, list) else [parsed]
+    entry = next(item for item in items if isinstance(item, dict) and item.get("provider") == "codex")
+    return entry["usage"]
+
+
 def sol_quota():
-    """Check Sol/OpenAI quota via openusage daemon. Returns (available, detail_string)."""
-    data = json.loads(query("openusage", "export", "--output", "-",
-                            "--format", "json", "--source", "daemon"))
-    snapshot = next(item for item in data["snapshots"] if item["provider_id"] == "codex")
-    timestamp = dt.datetime.fromisoformat(snapshot["timestamp"].replace("Z", "+00:00"))
-    age = (dt.datetime.now(dt.timezone.utc) - timestamp).total_seconds()
-    if not -60 <= age <= 900:
-        raise ValueError(f"stale Codex quota snapshot ({age:.0f}s old)")
-    metrics = snapshot["metrics"]
-    left = [metrics[key]["remaining"] for key in ("rate_limit_primary", "rate_limit_secondary")]
-    return min(left) >= MIN_QUOTA_PCT, f"5h {left[0]}%, 7d {left[1]}%"
+    """Check Sol/OpenAI quota live via codexbar CLI. Returns (available, detail_string)."""
+    usage = _codexbar_codex_usage()
+    rem_5h = round(100.0 - float(usage["primary"]["usedPercent"]), 1)
+    rem_7d = round(100.0 - float(usage["secondary"]["usedPercent"]), 1)
+    return min(rem_5h, rem_7d) >= MIN_QUOTA_PCT, f"5h {rem_5h:.0f}% left, 7d {rem_7d:.0f}% left"
 
 
 def check_quota(name, check_fn):
@@ -629,17 +632,11 @@ def wait_for_sol_handoff(cutoff):
             continue
 
         try:
-            snapshot = json.loads(query("openusage", "export", "--output", "-",
-                                        "--format", "json", "--source", "daemon"))
-            codex = next(item for item in snapshot["snapshots"]
-                         if item["provider_id"] == "codex")
-            stamp = dt.datetime.fromisoformat(
-                codex["timestamp"].replace("Z", "+00:00"))
-            age = (dt.datetime.now(dt.timezone.utc) - stamp).total_seconds()
-            used = codex["metrics"]["rate_limit_primary"]["used"]
-            if -60 <= age <= 900 and used >= 80:
+            usage = _codexbar_codex_usage()
+            used = float(usage["primary"]["usedPercent"])
+            if used >= 80:
                 handoff_flag.touch()
-                log(f"OpenAI quota reached {used}% used; created handoff-requested and waiting 10m (touch resume-now to hand off immediately)")
+                log(f"OpenAI quota reached {used:.0f}% used; created handoff-requested and waiting 10m (touch resume-now to hand off immediately)")
         except (OSError, subprocess.SubprocessError, ValueError, KeyError,
                 StopIteration, json.JSONDecodeError):
             pass

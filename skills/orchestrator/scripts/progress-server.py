@@ -3,7 +3,7 @@
 
 Serves a live auto-refreshing dashboard + JSON API with:
 - Automatic OS dark/light theme sync (plus Auto / Light / Dark toggle)
-- Live provider usage limits (Antigravity `agy -p /usage` & OpenUsage daemon)
+- Live provider usage limits (Antigravity `agy -p /usage` & CodexBar CLI)
 - Activation timers, hard cutoff countdown, and live end-time editor
 - Auto-recovery / Watchdog status view (watchdog.json + live PID liveness + provider retry backoffs)
 - Proper Markdown rendering for message-board.md, handoff.md, and ledger.md
@@ -31,12 +31,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{Path.home()}/.local/bin:{Path.home()}/.opencode/bin:{os.environ.get('PATH', '')}"
+os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:{Path.home()}/.local/bin:{Path.home()}/.opencode/bin:{os.environ.get('PATH', '')}"
+os.environ.setdefault("CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "1")
 
 USAGE_CACHE: dict = {
     "updated_at": None,
     "antigravity": {"status": "loading"},
-    "openusage": {"status": "loading"},
+    "codexbar": {"status": "loading"},
 }
 USAGE_LOCK = threading.Lock()
 SERVER_META: dict = {
@@ -147,7 +148,7 @@ def pid_alive(pid: int | None) -> bool:
         return False
 
 
-def summarize_usage(agy_data: dict, ou_data: dict) -> str:
+def summarize_usage(agy_data: dict, cb_data: dict) -> str:
     parts: list[str] = []
     if agy_data.get("status") == "ok" and isinstance(agy_data.get("groups"), list):
         buckets = []
@@ -163,18 +164,17 @@ def summarize_usage(agy_data: dict, ou_data: dict) -> str:
         reason = f" ({agy_data['reason']})" if agy_data.get("reason") else ""
         parts.append(f"Antigravity: {agy_data.get('status', 'n/a')}{reason}")
 
-    if ou_data.get("status") == "ok" and isinstance(ou_data.get("snapshots"), list):
+    if cb_data.get("status") == "ok" and isinstance(cb_data.get("providers"), list):
         snaps = []
-        for s in ou_data["snapshots"]:
-            m = s.get("metrics") or {}
-            p = m.get("rate_limit_primary", {}).get("remaining")
-            sec = m.get("rate_limit_secondary", {}).get("remaining")
-            if p is not None or sec is not None:
-                snaps.append(f"{s.get('provider_id', 'provider')} 5h={p if p is not None else '?'}% 7d={sec if sec is not None else '?'}%")
-        parts.append("OpenUsage: " + (", ".join(snaps) if snaps else "ok (no limits)"))
+        for p in cb_data["providers"]:
+            p_rem = (p.get("primary") or {}).get("remaining")
+            s_rem = (p.get("secondary") or {}).get("remaining")
+            if p_rem is not None or s_rem is not None:
+                snaps.append(f"{p.get('provider', 'provider')} 5h={p_rem if p_rem is not None else '?'}% 7d={s_rem if s_rem is not None else '?'}%")
+        parts.append("CodexBar: " + (", ".join(snaps) if snaps else "ok (no limits)"))
     else:
-        reason = f" ({ou_data['reason']})" if ou_data.get("reason") else ""
-        parts.append(f"OpenUsage: {ou_data.get('status', 'n/a')}{reason}")
+        reason = f" ({cb_data['reason']})" if cb_data.get("reason") else ""
+        parts.append(f"CodexBar: {cb_data.get('status', 'n/a')}{reason}")
 
     return " | ".join(parts)
 
@@ -218,8 +218,20 @@ def read_jsonl_safe(path: Path, limit: int | None = 30) -> list[dict]:
     return rows
 
 
+def _parse_codexbar_window(win: dict | None) -> dict | None:
+    if not isinstance(win, dict) or win.get("usedPercent") is None:
+        return None
+    used = float(win["usedPercent"])
+    return {
+        "remaining": max(0, min(100, round(100.0 - used))),
+        "used": round(used, 1),
+        "resets_at": win.get("resetsAt") or "",
+        "window_minutes": win.get("windowMinutes"),
+    }
+
+
 def poll_usage_once() -> None:
-    """Refresh Antigravity and OpenUsage quota snapshots without blocking HTTP."""
+    """Refresh Antigravity and CodexBar live quota snapshots without blocking HTTP."""
     agy_data: dict = {"status": "unavailable"}
     try:
         raw = subprocess.check_output(
@@ -234,25 +246,41 @@ def poll_usage_once() -> None:
     except (subprocess.SubprocessError, json.JSONDecodeError, OSError) as exc:
         agy_data = {"status": "error", "reason": type(exc).__name__}
 
-    ou_data: dict = {"status": "unavailable"}
+    cb_data: dict = {"status": "unavailable"}
     try:
         raw = subprocess.check_output(
-            ["openusage", "export", "--output", "-", "--format", "json", "--source", "daemon"],
-            stderr=subprocess.DEVNULL, text=True, timeout=15
+            ["codexbar", "usage", "--format", "json"],
+            stderr=subprocess.DEVNULL, text=True, timeout=25
         )
         parsed = json.loads(raw)
-        ou_data = {"status": "ok", "snapshots": parsed.get("snapshots", [])}
+        items = parsed if isinstance(parsed, list) else [parsed]
+        providers = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            usage = item.get("usage") or {}
+            primary = _parse_codexbar_window(usage.get("primary"))
+            secondary = _parse_codexbar_window(usage.get("secondary"))
+            if primary is not None or secondary is not None:
+                providers.append({
+                    "provider": item.get("provider") or "provider",
+                    "source": item.get("source") or "",
+                    "primary": primary,
+                    "secondary": secondary,
+                    "updated_at": usage.get("updatedAt") or "",
+                })
+        cb_data = {"status": "ok", "providers": providers}
     except FileNotFoundError:
-        ou_data = {"status": "unavailable", "reason": "openusage not on PATH"}
-    except (subprocess.SubprocessError, json.JSONDecodeError, OSError) as exc:
-        ou_data = {"status": "error", "reason": type(exc).__name__}
+        cb_data = {"status": "unavailable", "reason": "codexbar not on PATH"}
+    except (subprocess.SubprocessError, json.JSONDecodeError, OSError, ValueError) as exc:
+        cb_data = {"status": "error", "reason": type(exc).__name__}
 
     with USAGE_LOCK:
         USAGE_CACHE["updated_at"] = dt.datetime.now().isoformat(timespec="seconds")
         USAGE_CACHE["antigravity"] = agy_data
-        USAGE_CACHE["openusage"] = ou_data
+        USAGE_CACHE["codexbar"] = cb_data
 
-    cli_log("usage", summarize_usage(agy_data, ou_data))
+    cli_log("usage", summarize_usage(agy_data, cb_data))
 
 
 def usage_poller_loop(interval_s: int = 60) -> None:
@@ -1341,19 +1369,19 @@ async function fetchState() {
   } else {
     uHtml += `<p class="muted">Antigravity: ${esc(agy.status || 'n/a')}${agy.reason ? ' (' + esc(agy.reason) + ')' : ''}</p>`;
   }
-  const ou = d.usage.openusage || {};
-  if (ou.status === 'ok' && Array.isArray(ou.snapshots)) {
-    for (const s of ou.snapshots) {
-      const m = s.metrics || {};
-      if (m.rate_limit_primary && m.rate_limit_primary.remaining !== undefined) {
-        uHtml += renderMeter(`${s.provider_id} 5h window`, m.rate_limit_primary.remaining, m.rate_limit_primary.reset_at || '');
+  const cb = d.usage.codexbar || {};
+  if (cb.status === 'ok' && Array.isArray(cb.providers)) {
+    for (const p of cb.providers) {
+      if (agy.status === 'ok' && String(p.provider || '').toLowerCase() === 'antigravity') continue;
+      if (p.primary && p.primary.remaining !== undefined) {
+        uHtml += renderMeter(`${p.provider} 5h window`, p.primary.remaining, p.primary.resets_at ? 'resets ' + p.primary.resets_at : '');
       }
-      if (m.rate_limit_secondary && m.rate_limit_secondary.remaining !== undefined) {
-        uHtml += renderMeter(`${s.provider_id} 7d window`, m.rate_limit_secondary.remaining, m.rate_limit_secondary.reset_at || '');
+      if (p.secondary && p.secondary.remaining !== undefined) {
+        uHtml += renderMeter(`${p.provider} 7d window`, p.secondary.remaining, p.secondary.resets_at ? 'resets ' + p.secondary.resets_at : '');
       }
     }
   } else {
-    uHtml += `<p class="muted">OpenUsage: ${esc(ou.status || 'n/a')}${ou.reason ? ' (' + esc(ou.reason) + ')' : ''}</p>`;
+    uHtml += `<p class="muted">CodexBar: ${esc(cb.status || 'n/a')}${cb.reason ? ' (' + esc(cb.reason) + ')' : ''}</p>`;
   }
   document.getElementById('usageBox').innerHTML = uHtml || '<p class="muted">No quota data yet.</p>';
 

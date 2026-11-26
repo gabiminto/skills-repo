@@ -1,6 +1,6 @@
 ---
 name: orchestrator
-description: Lean hybrid multi-agent orchestrator for OpenCode and Antigravity. Plans multi-step tasks, checks live usage limits via openusage and agy, routes work by intent category across specialized subagents (GPT-6.2 Sol, GPT-6.2 Astra, Claude Sonnet 5.5, and Gemini 4 Hydrogen) in visible Rex panes, launches a live Progress Update Server pane, enforces clean-context review and evidence discipline, and winds down cleanly with a handoff file before hitting quota limits.
+description: Lean hybrid multi-agent orchestrator for OpenCode and Antigravity. Plans multi-step tasks, checks live usage limits via codexbar and agy, routes work by intent category across specialized subagents (GPT-6.2 Sol, GPT-6.2 Astra, Claude Sonnet 5.5, and Gemini 4 Hydrogen) in visible Rex panes, launches a live Progress Update Server pane, enforces clean-context review and evidence discipline, and winds down cleanly with a handoff file before hitting quota limits.
 disable-model-invocation: true
 metadata:
   opencode/autoinvoke: false
@@ -54,7 +54,7 @@ Ensure `.opencode-orch/` is git-ignored (or excluded from commits) unless the us
 5. Present a concise plan to the user containing:
    - Numbered tasks, dependencies, and which tasks run in parallel vs. sequentially (noting any shared contracts serialized first).
    - Assigned category and resolved subagent/model for each task, plus any Design-First Gate tasks.
-   - Current usage snapshot (if `openusage` / `agy` returned data) and fallback plan.
+   - Current usage snapshot (if `codexbar` / `agy` returned data) and fallback plan.
 6. **Wait for user approval** before initializing execution or spawning workers.
 
 ### Step 2: Initialize the Run Workspace & Progress Server Pane (Always Use Rex When Available)
@@ -90,7 +90,7 @@ For each ready wave:
    - Launch independent tasks in the same turn so they run concurrently; run dependent or overlapping-file tasks one writer at a time.
    - **3-Tab Rex Workspace (`scripts/rex-workspace.sh`):**
      - Tab 1 (`Orchestrator`): active lead left (54%), secondary orchestrator top-right, empty shell bottom-right. Run `bash scripts/rex-workspace.sh swap-lead` when lead switches between OpenCode and Antigravity.
-     - Tab 2 (`<Project> Audit`): supervisor/watchdog left, Progress Update Server top-right, `openusage` TUI bottom-right.
+     - Tab 2 (`<Project> Audit`): supervisor/watchdog left, Progress Update Server top-right, `codexbar cards` (60s refresh) bottom-right.
      - Tab 3+ (`Subagents`, max 10 panes/tab before spilling to `Subagents 2`): managed automatically by `scripts/rex-pane-manager.py` via `run-opencode.sh` / `run-agy.sh` / `run-in-rex.sh`. Pass `--category <deep|standard|visual-engineering|review|quick>` (or `--priority critical|high|normal|low`), `--depth 1` (subagent) or `--depth 2` (sub-subagent, routed to the dedicated compact zone), and `--run-dir "$RUN_DIR"`. Finished panes auto-close after 10 minutes (`Enter` closes early, `Ctrl+C` keeps open).
    - **Visible Rex panes (auto-detected whenever Rex Server is reachable):**
      - Spawn **GPT / Anthropic agents through OpenCode** via `bash scripts/run-opencode.sh --agent <orch-sol|orch-astra|orch-sonnet|orch-reviewer> --category <cat> --depth 1 --run-dir "$RUN_DIR" --brief "<brief-path>" --label "OpenCode: <agent> (T<N>)"`.
@@ -126,5 +126,5 @@ Re-run `bash scripts/check-usage.sh` between waves (or whenever a provider retur
 - **Never parallelize two writers on the same file or shared glue.** Serialize shared contracts first.
 - **Never skip `ledger.md` updates.** Compaction erases conversation memory; the ledger prevents re-running finished tasks.
 - **Auto-detect Gemini 4 Neon:** `scripts/run-agy.sh --model auto` (or any `neon` slug) automatically uses `gemini-4-neon-*` as soon as `agy models` exposes it, falling back cleanly to `gemini-4-hydrogen-high` until then.
-- **Handle missing `openusage` gracefully.** If `openusage` is unavailable or returns stale/empty data, tell the user briefly and continue using the default category chains.
+- **Handle missing `codexbar` gracefully.** If `codexbar` is unavailable or returns empty data, tell the user briefly and continue using the default category chains.
 - **Never invert `remaining` vs. `used` quota.** Antigravity (`agy -p /usage`) reports **remaining** quota (`100%` = full/unused, `0%` = exhausted). Always read the field name and `check-usage.sh` header before deciding to wind down.

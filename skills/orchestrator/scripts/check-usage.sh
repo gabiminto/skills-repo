@@ -3,23 +3,44 @@ set -euo pipefail
 
 # Query live provider usage & quotas for the orchestrator.
 # - Antigravity: queries `agy -p /usage --output-format json` directly (authoritative, no model call).
-# - Other providers: prefers `openusage export --source daemon` (avoids macOS Keychain popups), falling back to `auto`.
+# - Other providers: queries `codexbar usage --format json --pretty` live on each run (no stale daemon).
 #
 # Usage:
-#   bash scripts/check-usage.sh            # Antigravity live quota + OpenUsage export
-#   bash scripts/check-usage.sh --blocks   # Also prints active 5-hour billing blocks (JSON)
+#   bash scripts/check-usage.sh            # Antigravity live quota + CodexBar live JSON
+#   bash scripts/check-usage.sh --cards    # Render CodexBar terminal card grid
+#   bash scripts/check-usage.sh --cost     # Also print CodexBar local token cost summary (JSON)
 
-INCLUDE_BLOCKS=false
-if [[ "${1:-}" == "--blocks" ]]; then
-  INCLUDE_BLOCKS=true
+MODE="json"
+case "${1:-}" in
+  --cards) MODE="cards" ;;
+  --cost)  MODE="cost" ;;
+  ""|--json) MODE="json" ;;
+  -h|--help)
+    sed -n '4,11p' "$0"
+    exit 0
+    ;;
+  *)
+    echo "Unknown option: $1 (expected --cards, --cost, or --json)" >&2
+    exit 2
+    ;;
+esac
+
+export PATH="/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.local/bin:$PATH"
+export CODEXBAR_DISABLE_KEYCHAIN_ACCESS="${CODEXBAR_DISABLE_KEYCHAIN_ACCESS:-1}"
+
+if [[ "$MODE" == "cards" ]]; then
+  if command -v codexbar >/dev/null 2>&1; then
+    exec codexbar cards
+  else
+    echo "codexbar CLI not found on PATH" >&2
+    exit 127
+  fi
 fi
-
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
 echo "=== QUOTA INTERPRETATION NOTE ==="
 echo "Check field semantics carefully before acting:"
-echo "- Antigravity (/usage): reports REMAINING quota (100% = full/unused, 0% = exhausted)."
-echo "- OpenUsage (export): check whether each metric is used/utilization vs remaining/limit."
+echo "- Antigravity (/usage): reports REMAINING fraction (1.0 / 100% = full, 0% = exhausted)."
+echo "- CodexBar (usage --format json): reports usedPercent (0 = unused / 100% remaining, 100 = exhausted)."
 echo ""
 
 echo "=== ANTIGRAVITY LIVE QUOTA (agy -p /usage) ==="
@@ -39,18 +60,17 @@ else
 fi
 
 echo ""
-echo "=== OPENUSAGE SNAPSHOTS (openusage export) ==="
-if command -v openusage >/dev/null 2>&1; then
-  if ! openusage export --output - --format json --source daemon 2>/dev/null; then
-    openusage export --output - --format json --source auto 2>/dev/null \
-      || echo '{"status":"error","reason":"openusage export failed; check openusage detect or telemetry daemon"}'
-  fi
+echo "=== CODEXBAR LIVE QUOTA (codexbar usage --format json) ==="
+if command -v codexbar >/dev/null 2>&1; then
+  codexbar usage --format json --pretty 2>/dev/null \
+    || echo '{"status":"error","reason":"codexbar usage failed; check codexbar config providers"}'
 
-  if [[ "$INCLUDE_BLOCKS" == "true" ]]; then
+  if [[ "$MODE" == "cost" ]]; then
     echo ""
-    echo "=== 5-HOUR BILLING BLOCKS (openusage blocks) ==="
-    openusage blocks --json --offline 2>/dev/null || echo '{"status":"unavailable","reason":"no 5-hour block data available"}'
+    echo "=== CODEXBAR LOCAL COST SUMMARY (codexbar cost --format json) ==="
+    codexbar cost --format json 2>/dev/null \
+      || echo '{"status":"unavailable","reason":"no local cost data available"}'
   fi
 else
-  echo '{"status":"unavailable","reason":"openusage CLI not found on PATH"}'
+  echo '{"status":"unavailable","reason":"codexbar CLI not found on PATH"}'
 fi

@@ -40,22 +40,21 @@
       }
     },
     {
-      "name": "openusage",
-      "check_cmd": "openusage",
-      "description": "OpenUsage CLI for live multi-provider quota checks",
+      "name": "codexbar",
+      "check_cmd": "codexbar",
+      "description": "CodexBar CLI for live multi-provider quota checks (Codex, Antigravity, Claude)",
       "required_by": ["orchestrator", "bounce-orchestration"],
       "install": {
-        "brew": "brew install janekbaraniewski/tap/openusage",
-        "macos": "curl -fsSL https://github.com/janekbaraniewski/openusage/releases/latest/download/install.sh | bash",
-        "linux": "curl -fsSL https://github.com/janekbaraniewski/openusage/releases/latest/download/install.sh | bash"
+        "macos": "brew install --cask steipete/tap/codexbar && { command -v codexbar >/dev/null 2>&1 || ln -sf /Applications/CodexBar.app/Contents/Helpers/CodexBarCLI /opt/homebrew/bin/codexbar; }",
+        "linux": "brew install steipete/tap/codexbar"
       },
       "upgrade": {
-        "brew": "brew upgrade openusage",
-        "macos": "curl -fsSL https://github.com/janekbaraniewski/openusage/releases/latest/download/install.sh | bash",
-        "linux": "curl -fsSL https://github.com/janekbaraniewski/openusage/releases/latest/download/install.sh | bash"
+        "macos": "brew upgrade --cask codexbar",
+        "linux": "brew upgrade steipete/tap/codexbar || brew upgrade codexbar"
       },
       "uninstall": {
-        "brew": "brew uninstall openusage"
+        "macos": "brew uninstall --cask codexbar",
+        "linux": "brew uninstall codexbar"
       }
     },
     {

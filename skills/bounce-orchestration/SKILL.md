@@ -86,9 +86,10 @@ When Rex Server is reachable (automatically detected even without `REX_SESSION`)
 ## Key Gotchas
 
 - **Quota semantics:** `agy -p /usage` reports **remaining** fraction
-  (`100%` = full); `openusage export --source daemon` reports separate `used`
-  and `remaining` fields. Always use `--source daemon` to avoid macOS Keychain
-  popups. See `references/provider-config.md` for provider details.
+  (`100%` = full); `codexbar usage --format json` reports **`usedPercent`**
+  (`0` = unused, `100` = exhausted, so remaining = `100 - usedPercent`). Set
+  `CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1` on macOS for unattended runs. See
+  `references/provider-config.md` for provider details.
 - **Self-contained waves:** Every wave starts with zero chat history. Keep
   `handoff.md` concise (< 2 pages) with exact paths, verified decisions, and
   verification commands (including screenshot inspection for UI work).

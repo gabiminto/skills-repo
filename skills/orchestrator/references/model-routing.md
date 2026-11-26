@@ -1,6 +1,6 @@
 # Model Routing Guide
 
-Route tasks by **intent category** first, then resolve each category through its ordered fallback chain using live `openusage` headroom.
+Route tasks by **intent category** first, then resolve each category through its ordered fallback chain using live `codexbar` + `agy` headroom.
 
 ## Task Categories & Fallback Chains
 
@@ -24,9 +24,9 @@ When a provider pool nears its 5-hour limit or returns rate-limit errors, automa
 | `orch-hydrogen` | Gemini 4 Hydrogen (`gemini-4-hydrogen-high` default) | `agy` CLI via `scripts/run-agy.sh` | Parallel worker waves, frontend/UI prototyping, large-codebase synthesis (1M context), separate Google/Antigravity quota pool | Headless CLI only; no interactive prompts |
 | `orch-reviewer` | Claude Sonnet 5.5 (read-only) | OpenCode native (`edit`/`shell` denied) | Independent spec & bug review from brief + diff without inheriting lead assumptions | Cannot edit files or run commands |
 
-### Disabled / Future Models
+### Auto-Enabled Future Models
 
-- **Gemini 4 Neon (`gemini-4-neon-*` via `agy`)**: Currently unavailable in the user's `agy` CLI. Do NOT dispatch Neon tasks until enabled here and in `scripts/run-agy.sh`. Once available, Neon can be inserted as a top fallback in `standard` and `deep` for Antigravity quota.
+- **Gemini 4 Neon (`gemini-4-neon-*` via `agy`)**: Automatically preferred by `scripts/run-agy.sh` as soon as `agy models` exposes it, falling back to `gemini-4-hydrogen-high` until then.
 
 ## Thinking Effort for Gemini 4 Hydrogen (`agy`)
 

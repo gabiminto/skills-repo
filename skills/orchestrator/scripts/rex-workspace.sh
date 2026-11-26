@@ -11,7 +11,7 @@ set -euo pipefail
 #   Tab 2 ("<Project> Audit"):
 #     - Left (52% x 100%)      : Supervisor + watchdog stream
 #     - Top-right (48% x 55%)  : Progress Update Server (verbose CLI + web dashboard)
-#     - Bottom-right (48% x 45%): OpenUsage live TUI
+#     - Bottom-right (48% x 45%): CodexBar live cards (60s refresh)
 #   Tab 3+ ("Subagents"):
 #     - Managed dynamically by rex-pane-manager.py (max 10 panes/tab, compact zone
 #       for sub-subagents, non-uniform splits, 10m auto-close)
@@ -20,7 +20,7 @@ set -euo pipefail
 #   bash scripts/rex-workspace.sh init --dir /path/to/project [--project MyApp] [--lead opencode|agy] [--run-dir .opencode-orch/<run-id>]
 #   bash scripts/rex-workspace.sh swap-lead [--dir /path/to/project] [--run-dir .opencode-orch/<run-id>]
 
-export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 find_rex() {
@@ -185,15 +185,19 @@ launch_audit_tab() {
   srv_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$sup_id" --split right --size 48 --label "${PROJECT_NAME} Progress Dashboard" --focus=false -c "$run_dir_abs" --keep-open --json -- python3 "${SCRIPT_DIR}/progress-server.py" --run-dir "$run_dir_abs")"
   srv_id="$(printf '%s' "$srv_json" | parse_block_id)"
 
-  if command -v openusage >/dev/null 2>&1; then
-    ou_cmd="openusage"
+  if command -v codexbar >/dev/null 2>&1; then
+    if command -v watch >/dev/null 2>&1; then
+      ou_cmd="CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1 watch -c -n 60 codexbar cards"
+    else
+      ou_cmd="while true; do clear; CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1 codexbar cards || true; sleep 60; done"
+    fi
   else
-    ou_cmd="echo 'openusage not installed'; exec $USER_SHELL"
+    ou_cmd="echo 'codexbar not installed'; exec $USER_SHELL"
   fi
-  ou_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$srv_id" --split below --size 45 --label "OpenUsage · ${PROJECT_NAME}" --focus=false -c "$PROJECT_DIR" --json -- bash -lc "$ou_cmd")"
+  ou_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$srv_id" --split below --size 45 --label "CodexBar · ${PROJECT_NAME}" --focus=false -c "$PROJECT_DIR" --json -- bash -lc "$ou_cmd")"
   ou_id="$(printf '%s' "$ou_json" | parse_block_id)"
 
-  echo "Opened ${PROJECT_NAME} Audit tab: supervisor=${sup_id}, server=${srv_id}, openusage=${ou_id}"
+  echo "Opened ${PROJECT_NAME} Audit tab: supervisor=${sup_id}, server=${srv_id}, codexbar=${ou_id}"
 }
 
 case "$ACTION" in

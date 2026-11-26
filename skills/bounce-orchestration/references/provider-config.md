@@ -23,8 +23,8 @@ Available Gemini models (by thinking effort):
 |---|---|---|
 | Model | `openai/gpt-6.2-sol` | `BOUNCE_SOL_MODEL` |
 | CLI | `opencode` | Must be on `PATH` |
-| Quota source | `openusage export --source daemon` | — |
-| Quota fields | `rate_limit_primary.remaining` (5h) + `rate_limit_secondary.remaining` (7d) | — |
+| Quota source | `codexbar usage --provider codex --format json` | — |
+| Quota fields | `usage.primary.usedPercent` (5h) + `usage.secondary.usedPercent` (7d) | — |
 
 ### Adding a Provider
 
@@ -62,10 +62,8 @@ Providers are tried in list order. Put the preferred/cheapest provider first.
 
 - **Antigravity (`agy -p /usage`)**: Reports **remaining** fraction.
   `1.0` = 100% remaining (unused). `0.0` = exhausted.
-- **OpenUsage Codex (`rate_limit_primary`)**: Reports **used** and
-  **remaining** as separate fields. Always read the field name.
-- **OpenUsage Codex (`rate_limit_secondary`)**: 7-day window, also has
-  `used` + `remaining`.
+- **CodexBar Codex (`usage.primary.usedPercent` / `usage.secondary.usedPercent`)**: Reports **used** percentage (`0` = full/unused, `100` = exhausted). Compute `remaining = 100 - usedPercent`.
+- Set `CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1` on macOS for unattended runs.
 
 The supervisor checks `remaining >= MIN_QUOTA_PCT` for both windows before
 dispatching a wave.
