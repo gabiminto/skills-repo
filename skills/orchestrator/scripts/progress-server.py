@@ -20,11 +20,13 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
 import threading
 import time
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -63,6 +65,76 @@ def fmt_duration_short(sec: int | None) -> str:
     h, rem = divmod(sec, 3600)
     m, s = divmod(rem, 60)
     return f"{sign}{h}h {m:02d}m {s:02d}s" if h else f"{sign}{m}m {s:02d}s"
+
+
+def project_root(run_dir: Path) -> Path:
+    # Bounce runs can live outside the checkout. Read only the project path.
+    for line in read_text_safe(run_dir / ".env").splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == "BOUNCE_PROJECT_ROOT" and value.strip():
+            return Path(value.strip().strip("\"'")).expanduser()
+    return run_dir.parent.parent
+
+
+@lru_cache(maxsize=256)
+def git_commit_subject(root: Path, head: str) -> str:
+    if not re.fullmatch(r"[0-9a-fA-F]{4,64}", head):
+        return ""
+    try:
+        result = subprocess.run(
+            ["git", "show", "-s", "--format=%s", "--end-of-options", head],
+            cwd=root, capture_output=True, text=True, errors="replace", timeout=1,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return clean_subject(result.stdout) if result.returncode == 0 else ""
+
+
+def clean_subject(subject: str) -> str:
+    return "".join(char for char in subject if char.isprintable()).strip()[:500]
+
+
+def timestamp_iso(value: object) -> str:
+    if not isinstance(value, str):
+        return ""
+    try:
+        return dt.datetime.fromisoformat(value).astimezone(dt.timezone.utc).isoformat(timespec="milliseconds")
+    except (ValueError, OverflowError, OSError):
+        return ""
+
+
+def wave_metrics(run_dir: Path, limit: int, *, newest_first: bool = False) -> list[dict]:
+    root = project_root(run_dir)
+    records = read_jsonl_safe(run_dir / "metrics.jsonl", limit=None if newest_first else limit)
+    if newest_first:
+        for wave in records:
+            wave["ts_iso"] = timestamp_iso(wave.get("ts"))
+        # Ties keep the last appended record first, even across run restarts.
+        records = sorted(
+            reversed(records), key=lambda wave: wave["ts_iso"], reverse=True,
+        )[:limit]
+    for wave in records:
+        subject = clean_subject(str(wave.get("commit_subject") or ""))
+        wave["commit_subject"] = subject or git_commit_subject(root, str(wave.get("head") or ""))
+    return records
+
+
+def wave_key(wave: dict) -> tuple:
+    return tuple(str(wave.get(field, "")) for field in ("ts", "log", "wave"))
+
+
+def supervisor_log(run_dir: Path, metrics: list[dict]) -> str:
+    log = read_text_safe(run_dir / "supervisor.log", 12000)
+    summaries = {
+        str(wave["log"]): f"{wave.get('head', '')} {wave['commit_subject']}".strip()
+        for wave in metrics if wave.get("log") and wave["commit_subject"]
+    }
+
+    def annotate(match: re.Match) -> str:
+        line, trace = match.groups()
+        return f"{line} — {summaries[trace]}" if trace in summaries else line
+
+    return re.sub(r"(?m)^([^\r\n]*;[ \t]+(wave-[\w.-]+\.log))$", annotate, log)
 
 
 def pid_alive(pid: int | None) -> bool:
@@ -128,17 +200,21 @@ def read_json_safe(path: Path) -> dict:
         return {}
 
 
-def read_jsonl_safe(path: Path, limit: int = 30) -> list[dict]:
-    if not path.exists():
-        return []
-    rows = []
+def read_jsonl_safe(path: Path, limit: int | None = 30) -> list[dict]:
     try:
-        for line in path.read_text().splitlines()[-limit:]:
-            line = line.strip()
-            if line:
-                rows.append(json.loads(line))
-    except (OSError, json.JSONDecodeError):
-        pass
+        lines = path.read_text().splitlines()
+    except OSError:
+        return []
+    if limit is not None:
+        lines = lines[-limit:]
+    rows = []
+    for line in lines:
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            rows.append(value)
     return rows
 
 
@@ -210,7 +286,7 @@ def state_watcher_loop(run_dir: Path, interval_s: int = 5) -> None:
     """Watch status.json, watchdog.json, metrics.jsonl, and run flags for CLI logs."""
     last_state_sig: tuple | None = None
     last_wd_sig: tuple | None = None
-    last_wave_count = len(read_jsonl_safe(run_dir / "metrics.jsonl", limit=200))
+    seen_waves = {wave_key(w) for w in read_jsonl_safe(run_dir / "metrics.jsonl", limit=200)}
     last_flags: tuple[bool, bool, bool] | None = None
 
     while True:
@@ -244,17 +320,20 @@ def state_watcher_loop(run_dir: Path, interval_s: int = 5) -> None:
             cli_log("watch", f"state={wd['state']} armed={wd['armed']} restarts={wd['restarts']}{nxt}")
         last_wd_sig = wd_sig
 
-        metrics = read_jsonl_safe(run_dir / "metrics.jsonl", limit=200)
-        if len(metrics) > last_wave_count:
-            for w in metrics[last_wave_count:]:
-                outcome = "OK" if w.get("success") else "FAIL"
-                prog = "yes" if w.get("progress") else "no"
-                cli_log(
-                    "wave",
-                    f"#{w.get('wave')} {w.get('provider')} [{w.get('mode')}] "
-                    f"result={outcome} progress={prog} duration={w.get('duration_s')}s head={w.get('head', 'n/a')}"
-                )
-            last_wave_count = len(metrics)
+        metrics = wave_metrics(run_dir, limit=200)
+        for w in metrics:
+            if wave_key(w) in seen_waves:
+                continue
+            outcome = "OK" if w.get("success") else "FAIL"
+            prog = "yes" if w.get("progress") else "no"
+            cli_log(
+                "wave",
+                f"#{w.get('wave')} {w.get('provider')} [{w.get('mode')}] "
+                f"result={outcome} progress={prog} duration={w.get('duration_s')}s "
+                f"head={w.get('head', 'n/a')} {w['commit_subject']}".rstrip()
+            )
+        if metrics:
+            seen_waves = {wave_key(w) for w in metrics}
 
         flags = (
             (run_dir / "complete").exists(),
@@ -321,9 +400,11 @@ def update_cutoff(run_dir: Path, new_cutoff_iso: str | None = None, delta_minute
 def build_state_payload(run_dir: Path) -> dict:
     with USAGE_LOCK:
         usage_copy = json.loads(json.dumps(USAGE_CACHE))
+    usage_copy["updated_at"] = timestamp_iso(usage_copy.get("updated_at"))
     status = read_json_safe(run_dir / "status.json")
+    metrics = wave_metrics(run_dir, limit=30, newest_first=True)
     return {
-        "now": dt.datetime.now().isoformat(timespec="seconds"),
+        "now": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "run_id": run_dir.name,
         "run_dir": str(run_dir),
         "localhost_url": SERVER_META.get("localhost_url"),
@@ -332,7 +413,7 @@ def build_state_payload(run_dir: Path) -> dict:
         "cutoff": get_cutoff_info(run_dir),
         "status": status,
         "watchdog": get_watchdog_info(run_dir, status),
-        "metrics": read_jsonl_safe(run_dir / "metrics.jsonl", limit=30),
+        "metrics": metrics,
         "usage": usage_copy,
         "complete": (run_dir / "complete").exists(),
         "handoff_requested": (run_dir / "handoff-requested").exists(),
@@ -340,11 +421,11 @@ def build_state_payload(run_dir: Path) -> dict:
         "ledger": read_text_safe(run_dir / "ledger.md", 16000),
         "handoff": read_text_safe(run_dir / "handoff.md", 16000),
         "message_board": read_text_safe(run_dir / "message-board.md", 16000),
-        "supervisor_log": read_text_safe(run_dir / "supervisor.log", 12000),
+        "supervisor_log": supervisor_log(run_dir, metrics),
     }
 
 
-DASHBOARD_HTML = """<!doctype html>
+DASHBOARD_HTML = r"""<!doctype html>
 <html lang="en" data-theme="auto">
 <head>
 <meta charset="utf-8" />
@@ -699,6 +780,28 @@ DASHBOARD_HTML = """<!doctype html>
   .cell-status.ok { background: var(--ok-soft); color: var(--ok); }
   .cell-status.err { background: var(--err-soft); color: var(--err); }
   .cell-status.neutral { background: var(--surface-inset); color: var(--muted); }
+  .waves-table td { overflow-wrap: anywhere; }
+  .waves-table td:nth-child(4), .waves-table td:nth-child(7) { white-space: nowrap; }
+  .wave-list { display: none; }
+
+  @media (max-width: 760px) {
+    .waves-desktop { display: none; }
+    .wave-list { display: block; margin: 0; padding: 0; list-style: none; }
+    .wave-list li + li { border-top: 1px solid var(--border); }
+    .wave-list li { padding: 12px 0; overflow-wrap: anywhere; }
+    .wave-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+    .wave-heading time { color: var(--muted); font-size: var(--text-sm); }
+    .wave-details {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px 12px;
+      margin: 8px 0 0;
+      font-size: var(--text-sm);
+    }
+    .wave-details dt { color: var(--muted); }
+    .wave-details dd { margin: 0; }
+    .wave-details .wave-commit { grid-column: 1 / -1; }
+  }
 
   .doc-viewer {
     background: var(--surface-inset);
@@ -842,29 +945,6 @@ DASHBOARD_HTML = """<!doctype html>
       -webkit-overflow-scrolling: touch;
       overflow-wrap: anywhere;
     }
-    /* Transform 8-column waves table into zero-overflow stacked cards on mobile */
-    .waves-table thead { display: none; }
-    .waves-table, .waves-table tbody, .waves-table tr, .waves-table td { display: block; width: 100%; }
-    .waves-table tbody tr {
-      padding: 10px 0;
-      border-bottom: 1px solid var(--border);
-    }
-    .waves-table tbody tr:last-child { border-bottom: none; }
-    .waves-table tbody td {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      padding: 4px 0;
-      border-bottom: none;
-      text-align: right;
-    }
-    .waves-table tbody td[data-label]::before {
-      content: attr(data-label);
-      color: var(--muted);
-      font-weight: 500;
-      text-align: left;
-    }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -946,12 +1026,12 @@ DASHBOARD_HTML = """<!doctype html>
         <h2>Recent waves</h2>
         <span class="muted" id="waveCount">0 recorded</span>
       </div>
-      <div class="table-wrap">
+      <div class="table-wrap waves-desktop">
         <table class="waves-table">
           <thead>
             <tr>
               <th>Wave</th>
-              <th>Timestamp</th>
+              <th>Local time</th>
               <th>Provider</th>
               <th>Mode</th>
               <th>Outcome</th>
@@ -965,6 +1045,9 @@ DASHBOARD_HTML = """<!doctype html>
           </tbody>
         </table>
       </div>
+      <ul class="wave-list" id="wavesList" role="list">
+        <li class="muted">No waves recorded yet.</li>
+      </ul>
     </section>
 
     <section class="section span-6">
@@ -1155,6 +1238,50 @@ function renderDocs() {
   document.getElementById('logPre').textContent = LAST_DATA.supervisor_log || '(no supervisor.log yet)';
 }
 
+const localTime = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric', month: 'short', day: 'numeric',
+  hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+});
+
+function formatLocalTime(value) {
+  const date = new Date(value || '');
+  return Number.isNaN(date.getTime()) ? '' : localTime.format(date);
+}
+
+function renderWaves(waves) {
+  document.getElementById('waveCount').textContent = waves.length + ' recorded';
+  const table = document.getElementById('wavesBody');
+  const list = document.getElementById('wavesList');
+  const rows = [], cards = [];
+  for (const w of waves) {
+    const timestamp = formatLocalTime(w.ts_iso);
+    const time = timestamp ? `<time datetime="${esc(w.ts_iso)}">${esc(timestamp)}</time>` : 'Unknown time';
+    const outcome = `<span class="cell-status ${w.success ? 'ok' : 'err'}">${w.success ? 'OK' : 'Failed'}</span>`;
+    const progress = w.progress ? 'Yes' : 'No';
+    const duration = w.duration_s == null ? 'Unknown' : `${esc(w.duration_s)}s`;
+    const commit = [
+      w.head && `<span class="mono">${esc(w.head)}</span>`,
+      w.commit_subject && esc(w.commit_subject),
+    ].filter(Boolean).join(' · ') || 'None';
+    rows.push(`<tr>
+      <td>#${esc(w.wave)}</td><td>${time}</td><td>${esc(w.provider)}</td><td>${esc(w.mode)}</td>
+      <td>${outcome}</td><td>${progress}</td><td>${duration}</td><td>${commit}</td>
+    </tr>`);
+    cards.push(`<li>
+      <div class="wave-heading"><strong>Wave #${esc(w.wave)}</strong>${outcome}${time}</div>
+      <dl class="wave-details">
+        <div><dt>Provider</dt><dd>${esc(w.provider)}</dd></div>
+        <div><dt>Mode</dt><dd>${esc(w.mode)}</dd></div>
+        <div><dt>Progress</dt><dd>${progress}</dd></div>
+        <div><dt>Duration</dt><dd>${duration}</dd></div>
+        <div class="wave-commit"><dt>Commit</dt><dd>${commit}</dd></div>
+      </dl>
+    </li>`);
+  }
+  table.innerHTML = rows.join('') || '<tr><td colspan="8" class="muted">No waves recorded yet.</td></tr>';
+  list.innerHTML = cards.join('') || '<li class="muted">No waves recorded yet.</li>';
+}
+
 async function fetchState() {
   const res = await fetch('/api/state');
   const d = await res.json();
@@ -1162,12 +1289,12 @@ async function fetchState() {
 
   document.getElementById('title').textContent = d.run_id;
   document.getElementById('subtitle').textContent = d.run_dir;
-  document.getElementById('syncStamp').textContent = 'Synced ' + d.now;
+  document.getElementById('syncStamp').textContent = 'Synced ' + formatLocalTime(d.now);
 
   const tsLink = document.getElementById('tsLink');
   if (d.tailscale_url) {
     tsLink.href = d.tailscale_url;
-    tsLink.textContent = 'Tailscale: ' + d.tailscale_url.replace(/^https?:\\/\\//, '');
+    tsLink.textContent = 'Tailscale: ' + d.tailscale_url.replace(/^https?:\/\//, '');
     tsLink.style.display = 'inline';
   } else {
     tsLink.style.display = 'none';
@@ -1200,7 +1327,8 @@ async function fetchState() {
 
   document.getElementById('resumeNowBtn').style.display = (st === 'waiting_for_sol_80' && !d.resume_now) ? 'inline-block' : 'none';
 
-  document.getElementById('usageMeta').textContent = d.usage.updated_at ? 'Updated ' + d.usage.updated_at : 'Polling';
+  document.getElementById('usageMeta').textContent =
+    d.usage.updated_at ? 'Updated ' + formatLocalTime(d.usage.updated_at) : 'Polling';
   let uHtml = '';
   const agy = d.usage.antigravity || {};
   if (agy.status === 'ok' && Array.isArray(agy.groups)) {
@@ -1269,24 +1397,7 @@ async function fetchState() {
     backoffBox.style.display = 'none';
   }
 
-  const tbody = document.getElementById('wavesBody');
-  const metrics = d.metrics || [];
-  document.getElementById('waveCount').textContent = metrics.length + ' recorded';
-  if (metrics.length) {
-    tbody.innerHTML = metrics.slice().reverse().map(w => `
-      <tr>
-        <td data-label="Wave">#${esc(w.wave)}</td>
-        <td data-label="Timestamp">${esc(w.ts)}</td>
-        <td data-label="Provider">${esc(w.provider)}</td>
-        <td data-label="Mode">${esc(w.mode)}</td>
-        <td data-label="Outcome"><span class="cell-status ${w.success ? 'ok' : 'err'}">${w.success ? 'OK' : 'Failed'}</span></td>
-        <td data-label="Progress"><span class="cell-status ${w.progress ? 'ok' : 'neutral'}">${w.progress ? 'Yes' : 'No'}</span></td>
-        <td data-label="Duration">${esc(w.duration_s)}s</td>
-        <td data-label="Commit" class="mono">${esc(w.head || '')}</td>
-      </tr>`).join('');
-  } else {
-    tbody.innerHTML = '<tr><td colspan="8" class="muted">No waves recorded yet.</td></tr>';
-  }
+  renderWaves(d.metrics || []);
 
   renderDocs();
 }
