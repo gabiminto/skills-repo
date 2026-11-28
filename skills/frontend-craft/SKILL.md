@@ -1,11 +1,11 @@
 ---
 name: frontend-craft
-description: Design, build, critique, and polish production-grade web interfaces with an opinionated component stack (Tailwind CSS, shadcn/ui, Radix UI, Tabler Icons, Sonner, Vaul, cmdk, Recharts/Tremor, Magic UI, Mantine, daisyUI, Storybook) and anti-slop craft principles. Use whenever the user asks to build, redesign, style, audit, or polish a website, landing page, web app, dashboard, UI component, or design system.
+description: Design, build, critique, and polish production-grade web interfaces with a minimal two-tone editorial/technical aesthetic (dithered/halftone centerpieces, 1px schematic callouts, serif + mono typography, subtle grain) and an opinionated component stack (Tailwind CSS, shadcn/ui, Radix UI, Tabler Icons, Sonner, Vaul, cmdk, Recharts/Tremor, Magic UI, Mantine, daisyUI, Storybook). Use whenever the user asks to build, redesign, style, audit, or polish a website, landing page, web app, dashboard, UI component, or design system.
 ---
 
 # Frontend Craft
 
-Build distinctive, accessible, production-grade web interfaces using a clear design mode, an opinionated component stack with explicit escape hatches, and bounded visual verification.
+Build distinctive, accessible, production-grade web interfaces anchored in a minimal two-tone editorial and technical-schematic aesthetic, backed by an opinionated component stack and bounded visual verification.
 
 ## When to Use
 
@@ -18,43 +18,53 @@ Build distinctive, accessible, production-grade web interfaces using a clear des
 
 Choose one mode based on the surface being built (not the company). The mode decides whether expression or scanability wins when they conflict:
 
-- **Persuade** (landing pages, marketing, portfolios): Commit to one memorable focal point, bold typography, and generous whitespace. Spend boldness in one place and keep surrounding elements quiet.
-- **Operate** (dashboards, admin tools, forms, SaaS apps): Optimize for speed, clarity, keyboard navigation, dense scanability, and predictable patterns. Zero gratuitous decoration.
+- **Persuade** (landing pages, marketing, portfolios): Commit to one commanding dithered or halftone centerpiece, bold editorial typography, and generous negative space. Spend boldness in one place and keep surrounding elements quiet.
+- **Operate** (dashboards, admin tools, forms, SaaS apps): Optimize for speed, clarity, keyboard navigation, dense scanability, and predictable patterns while keeping the same two-tone discipline and crisp hairline structure.
 - **Read** (docs, blogs, articles, changelogs): Optimize for reading measure (60-72ch), typographic hierarchy, calm contrast, and clean code/table formatting.
-- **Experience** (interactive showcases, creative tools): Prioritize tactile interaction feedback, purposeful motion, and spatial craft.
+- **Experience** (interactive showcases, creative tools): Prioritize tactile interaction feedback, purposeful procedural visuals (Bayer dithering, halftone fields, live telemetry), and spatial craft.
 
-## Step 2: Write a Short Design Plan Before Coding
+## Step 2: Apply the Default Aesthetic Direction (Minimal Two-Tone Schematic)
+
+Unless the user asks for a different brand look, design around this signature direction:
+
+1. **Minimal two-tone palette (any hue, not locked to green):** Pick one deep matte ground (or warm paper ground) plus one crisp contrasting ink, and at most one sharp micro-accent for live status pips or active states. Examples: obsidian `#0E1518` + chalk `#EAE5DA` + vermilion `#E84D2A`; forest `#284434` + bone `#EAE5D9` + chartreuse `#D7F25A`; midnight `#11131C` + parchment `#ECE8DF` + violet `#9D7AF5`; warm stone `#F3EFE6` + charcoal `#17191C` + cobalt `#1F4EE8`.
+2. **Matte texture over gloss:** Add a subtle analog film-grain or paper-noise overlay (`SVG feTurbulence` at 3-5% opacity) instead of glossy SaaS gradients, glassmorphism, or heavy drop shadows.
+3. **One dithered, halftone, or bitmap centerpiece:** Anchor hero sections around a single organic, architectural, or sculptural subject rendered with ordered Bayer dithering, halftone dot matrices, or stippled canvas/photography rather than stock illustrations or generic 3-card grids.
+4. **Editorial serif + utilitarian monospace pairing:** Pair a high-contrast display serif (such as *Instrument Serif*, *Cormorant Garamond*, or *Newsreader*) or wide technical display mono with crisp monospace (*JetBrains Mono* or *IBM Plex Mono*) for `11px-12px` tabular telemetry, coordinates, figure captions (`Fig. 1`), and dictionary-style micro-definitions.
+5. **1px technical schematic overlays:** Use crisp `1px` orthogonal elbow callout leaders pointing from the centerpiece to real data points, quiet registration marks (`[x]`, dot matrices, compass/heading dials), and thin pill badges (`LIVE GRID`, `[ k-of-n ]`). Let content breathe directly on the matte ground with hairline dividers instead of boxing everything into rounded SaaS cards.
+
+## Step 3: Write a Short Design Plan Before Coding
 
 For any new page or major redesign, write a compact plan first (or record it in `DESIGN.md` / `PRODUCT.md` if the repo uses them):
 
 1. **Subject, audience, and primary job:** One sentence on who uses this and what they must accomplish.
-2. **Tokens:** 4-6 named semantic colors (prefer OKLCH or HSL CSS custom properties for clean light/dark contrast), 1-2 typeface roles (avoid defaulting to Inter everywhere unless the project already standardizes on it), and a consistent spacing/radius scale.
-3. **Focal point:** Name the single visual or interactive element that carries the page's character.
+2. **Tokens:** Ground, ink, muted ink, hairline border, and optional single micro-accent in CSS custom properties, plus display + mono font roles.
+3. **Focal point:** Name the single dithered/halftone visual or interactive element that carries the page's character.
 4. **Stack choice:** Pick the default stack below unless an escape hatch clearly fits better.
 
-## Step 3: Apply the Opinionated Stack
+## Step 4: Apply the Opinionated Stack
 
-Use one clean default stack rather than mixing competing libraries. Read `references/stack-guide.md` for full component patterns and escape hatches.
+Use one clean default stack rather than mixing competing libraries:
 
-- **Styling foundation:** Use **Tailwind CSS** with semantic CSS variables (`--bg`, `--surface`, `--text`, `--accent`, `--border`). Escape hatch: use **daisyUI** for lightweight non-React / plain-HTML Tailwind apps that need instant semantic themes.
+- **Styling foundation:** Use **Tailwind CSS** with semantic CSS variables (`--bg`, `--ink`, `--muted`, `--accent`, `--hairline`). Escape hatch: use **daisyUI** for lightweight non-React / plain-HTML Tailwind apps that need instant semantic themes.
 - **Core UI primitives:** Use **shadcn/ui** on top of **Radix UI Primitives** for accessible dialogs, popovers, menus, tabs, and keyboard focus management while owning the component code. Escape hatch: use **Mantine** for data-heavy enterprise apps with complex multi-step forms, date pickers, and dense tables where building from scratch is slow.
 - **Interaction micro-primitives:** Use **Sonner** for stacked toast notifications, **Vaul** for mobile bottom-sheet drawers (instead of cramped modals on small viewports), and **cmdk** for `Cmd+K` command palettes in `Operate` surfaces.
 - **Charts and dashboards:** Use **Recharts** for custom SVG charts and **Tremor** for fast, Tailwind-styled KPI cards, sparklines, and analytics blocks.
-- **Icons:** Use **Tabler Icons** with a consistent stroke weight (`stroke={1.75}` or `2`) so every icon shares the same optical density.
+- **Icons:** Use **Tabler Icons** with a consistent stroke weight (`stroke={1.5}` or `1.75`) so icons match the fine hairline aesthetic.
 - **Motion accents:** Use **Magic UI** sparingly (at most 1-2 focal accents on `Persuade` or `Experience` surfaces). Avoid animated beams, marquees, or glow effects on `Operate` or `Read` screens.
 - **Component workshop:** Use **Storybook** when building reusable design-system components to verify `default`, `loading`, `empty`, `error`, `disabled`, dark/light, and mobile states in isolation.
 
-## Step 4: Enforce the Anti-Slop Quality Floor
+## Step 5: Enforce the Anti-Slop Quality Floor
 
 Avoid default AI templates unless the user explicitly asks for them:
 
-- Skip unrequested purple-to-blue gradients, neon glow borders, cards nested inside cards, gray text on colored fills, identical 3-column icon-tile grids, and ALL-CAPS eyebrow labels paired with arrows on every button.
+- Skip unrequested purple-to-blue gradients, neon glow borders, cards nested inside cards, gray text on colored fills, identical 3-column icon-tile grids, and generic SaaS hero templates.
 - Ensure every interactive screen meets a baseline quality floor without announcing it: responsive down to 390px mobile, 44px touch targets, visible keyboard focus rings, WCAG AA text contrast, semantic HTML headings (no skipped levels), and `prefers-reduced-motion` support.
 - Handle real states: every data view needs `loading`, `empty`, and `error` states, and every form needs inline validation and clear disabled/submitting states.
 
-## Step 5: Refine and Verify (Bounded Loop)
+## Step 6: Refine and Verify (Bounded Loop)
 
-Use targeted refinement passes when iterating on existing UI (borrowed from Impeccable's steering vocabulary):
+Use targeted refinement passes when iterating on existing UI:
 
 - **Direction:** `bolder` (amplify safe layouts), `quieter` (tone down noisy UI), `distill` (cut unneeded elements), `typeset` (fix scale and hierarchy), `layout` (fix spacing rhythm).
 - **Review and finish:** `critique` (UX hierarchy review), `audit` (accessibility, contrast, responsive, performance), `harden` (overflow, i18n, edge cases), `polish` (final alignment and micro-interaction pass).
@@ -69,5 +79,5 @@ Verify visually in a bounded pass:
 
 - Never mix Mantine, daisyUI, and shadcn/ui in the same app; pick one primary component system and stick to it.
 - Never replace Radix UI accessibility (focus traps, Escape handling, ARIA roles) with custom `div` click handlers.
+- Keep film-grain overlays pointer-events-none and subtle (3-5% opacity) so text legibility and contrast stay crisp.
 - Always check mobile drawers with Vaul at 390px so sticky footers, safe areas (`env(safe-area-inset-bottom)`), and `16px` input font sizes (preventing iOS Safari zoom) work cleanly.
-- Read `references/stack-guide.md` when you need exact selection criteria or reference links for any library in the stack.
