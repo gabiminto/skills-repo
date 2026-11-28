@@ -13,3 +13,6 @@ configs/**/*credential*
 configs/**/*.key
 configs/**/.env
 configs/**/.env.*
+
+__pycache__/
+*.pyc
