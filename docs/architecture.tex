@@ -1,0 +1,589 @@
+\documentclass[10pt,landscape]{article}
+\usepackage[paperwidth=11in,paperheight=8.5in,margin=0.45in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,shapes.geometric,calc}
+
+\renewcommand{\familydefault}{\sfdefault}
+\pagestyle{empty}
+
+% Palette (clean technical slate + semantic accents)
+\definecolor{ink}{HTML}{0F172A}
+\definecolor{muted}{HTML}{475569}
+\definecolor{canvasbg}{HTML}{F8FAFC}
+\definecolor{panelbg}{HTML}{F1F5F9}
+\definecolor{panelborder}{HTML}{CBD5E1}
+
+\definecolor{cProcess}{HTML}{1D4ED8}
+\definecolor{cProcessBg}{HTML}{EFF6FF}
+\definecolor{cCli}{HTML}{047857}
+\definecolor{cCliBg}{HTML}{ECFDF5}
+\definecolor{cState}{HTML}{B45309}
+\definecolor{cStateBg}{HTML}{FFFBEB}
+\definecolor{cRex}{HTML}{6D28D9}
+\definecolor{cRexBg}{HTML}{F5F3FF}
+\definecolor{cQuota}{HTML}{BE123C}
+\definecolor{cQuotaBg}{HTML}{FFF1F2}
+\definecolor{cSkill}{HTML}{0369A1}
+\definecolor{cSkillBg}{HTML}{F0F9FF}
+
+\tikzset{
+  >=Stealth,
+  box/.style={
+    rectangle, rounded corners=4pt, draw=#1, fill=#1Bg,
+    line width=1.0pt, text=ink, align=left,
+    inner sep=6pt, font=\footnotesize
+  },
+  box/.default=cProcess,
+  process/.style={box=cProcess},
+  cli/.style={box=cCli},
+  state/.style={box=cState},
+  rex/.style={box=cRex},
+  quota/.style={box=cQuota},
+  skill/.style={box=cSkill},
+  groupbox/.style={
+    rectangle, rounded corners=6pt, draw=panelborder, fill=panelbg,
+    dashed, line width=0.9pt, inner sep=10pt
+  },
+  grouptitle/.style={
+    font=\scriptsize\bfseries\color{muted}, anchor=north west, inner sep=0pt
+  },
+  flow/.style={->, line width=0.95pt, draw=muted, rounded corners=3pt},
+  flowstrong/.style={->, line width=1.15pt, draw=cProcess, rounded corners=3pt},
+  flowquota/.style={->, line width=1.0pt, draw=cQuota, rounded corners=3pt},
+  flowrex/.style={->, line width=1.0pt, draw=cRex, rounded corners=3pt},
+  flowdash/.style={->, dashed, line width=0.9pt, draw=muted, rounded corners=3pt},
+  elabel/.style={font=\tiny\ttfamily\color{muted}, fill=white, inner sep=1.5pt},
+}
+
+\newcommand{\pageheader}[3]{%
+  \noindent
+  \begin{minipage}{\linewidth}
+    \textbf{\Large\color{ink}#1}\hfill
+    {\footnotesize\ttfamily\color{muted}skills-repo architecture \textbar\ Page #2 of 4}\\[2pt]
+    {\small\color{muted}#3}
+  \end{minipage}
+  \par\vspace{4pt}
+  {\color{panelborder}\hrule height 0.8pt}
+  \vspace{8pt}
+}
+
+\newcommand{\legendbar}{%
+  \vfill
+  \noindent
+  \begin{tikzpicture}[baseline=-0.5ex]
+    \node[skill, inner sep=3pt, font=\tiny\bfseries] (l1) at (0,0) {Skills \& Stores};
+    \node[process, inner sep=3pt, font=\tiny\bfseries, right=6pt of l1] (l2) {Scripts \& Processes};
+    \node[cli, inner sep=3pt, font=\tiny\bfseries, right=6pt of l2] (l3) {CLIs \& Models};
+    \node[state, inner sep=3pt, font=\tiny\bfseries, right=6pt of l3] (l4) {State \& Config Files};
+    \node[quota, inner sep=3pt, font=\tiny\bfseries, right=6pt of l4] (l5) {Quota \& Control};
+    \node[rex, inner sep=3pt, font=\tiny\bfseries, right=6pt of l5] (l6) {Rex Panes \& Dashboard};
+  \end{tikzpicture}
+  \hfill{\scriptsize\color{muted}Human reference only --- \texttt{docs/} and \texttt{visualizer/} are never symlinked as skills.}
+}
+
+\begin{document}
+
+% =====================================================================
+% PAGE 1: SKILLS HUB & TWO-TIER SYNC TOPOLOGY
+% =====================================================================
+\pageheader{1. Skills Hub \& Two-Tier Cross-Platform Sync}{1}{%
+How custom skills, upstream git skills, subagent definitions, configs, and CLI dependencies stay synced across macOS and Pond OS (Linux).}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm, y=1cm]
+  % Background containers
+  \draw[groupbox] (0, 0) rectangle (7.4, 13.6);
+  \node[grouptitle] at (0.3, 13.35) {REPOSITORY SOURCES (skills-repo)};
+
+  \draw[groupbox] (8.5, 0) rectangle (16.1, 13.6);
+  \node[grouptitle] at (8.8, 13.35) {INSTALL \& TWO-TIER AUTO-SYNC};
+
+  \draw[groupbox] (17.2, 0) rectangle (24.8, 13.6);
+  \node[grouptitle] at (17.5, 13.35) {GLOBAL LINKED STORES (\textasciitilde/)};
+
+  % Column 1: Repo Sources
+  \node[skill, text width=6.2cm] (custom) at (3.7, 11.7) {%
+    \textbf{Custom Skills (\texttt{skills/})}\\[2pt]
+    \texttt{orchestrator} [explicit], \texttt{bounce-orchestration} [explicit],\\
+    \texttt{gemini-api}, \texttt{amphetamine}, \texttt{yab-browser}
+  };
+
+  \node[state, text width=6.2cm] (manifest) at (3.7, 9.1) {%
+    \textbf{Declarative Manifest (\texttt{skills.json})}\\[2pt]
+    8 upstream skills + 5 cross-platform CLI deps\\
+    (\texttt{opencode}, \texttt{agy}, \texttt{codexbar}, \texttt{lim}, \texttt{gemini-api})
+  };
+
+  \node[skill, text width=6.2cm] (extcache) at (3.7, 6.5) {%
+    \textbf{External Cache (\texttt{.external-skills/})}\\[2pt]
+    Git-ignored shallow clones: \texttt{find-skills}, \texttt{gemini-frontend-design},\\
+    \texttt{draw-icons}, \texttt{humanizer}, \texttt{codehygiene}, \texttt{write-swift}, \texttt{limrun-xcode}
+  };
+
+  \node[skill, text width=6.2cm] (agents) at (3.7, 3.8) {%
+    \textbf{Subagent Prompts}\\[2pt]
+    \texttt{agents/}: \texttt{orch-\{sol,astra,sonnet,hydrogen,reviewer\}}\\
+    \texttt{agents-antigravity/}: \texttt{orch-\{hydrogen,opencode,reviewer\}}
+  };
+
+  \node[state, text width=6.2cm] (configs) at (3.7, 1.4) {%
+    \textbf{Tracked Configs (\texttt{configs/})}\\[2pt]
+    \texttt{opencode.json} \& non-secret settings (secret-scanned on import)
+  };
+
+  % Column 2: Sync & Install
+  \node[process, text width=6.4cm] (installsh) at (12.3, 11.4) {%
+    \textbf{\texttt{install.sh} --- Bootstrap \& Symlink Engine}\\[2pt]
+    Links skills, agents, and configs globally; creates \texttt{.bak}\\
+    backups; prunes stale symlinks pointing back to this repo.
+  };
+
+  \node[process, text width=6.4cm] (sync5h) at (12.3, 8.2) {%
+    \textbf{\texttt{sync-skills.sh} --- 5-Hour Delta Sync}\\[2pt]
+    \texttt{cron} or Linux \texttt{systemd --user} (\texttt{Nice=19}, idle I/O).\\
+    \texttt{git pull --ff-only}, checks added/removed deps only,\\
+    fetches upstream skills, re-links only when diff detected.
+  };
+
+  \node[process, text width=6.4cm] (weekly) at (12.3, 4.9) {%
+    \textbf{\texttt{weekly-update.sh} --- Weekly Full Upgrade}\\[2pt]
+    Sundays 03:00: upgrades installed CLI deps via Brew / npm /\\
+    pacman / native updaters, then runs \texttt{sync-skills.sh --force}.
+  };
+
+  \node[cli, text width=6.4cm] (depmgr) at (12.3, 1.7) {%
+    \textbf{\texttt{scripts/manage-deps.py}}\\[2pt]
+    macOS Brew/Cask + Linux Brew/pacman/npm/curl.\\
+    Tracks hub-installed deps in \texttt{deps-state.json};\\
+    runs \texttt{rex skill setup} when \texttt{rex} binary is present.
+  };
+
+  % Column 3: Global Targets
+  \node[skill, text width=6.4cm] (t_agents) at (21.0, 11.5) {%
+    \textbf{\texttt{\textasciitilde/.agents/skills/}}\\[2pt]
+    Universal skill symlink store (Codex, Cursor, OpenCode,\\
+    and helper scripts like \texttt{rex-pane-manager.py}).
+  };
+
+  \node[cli, text width=6.4cm] (t_oc) at (21.0, 8.3) {%
+    \textbf{\texttt{\textasciitilde/.config/opencode/}}\\[2pt]
+    Symlinked \texttt{skills/}, \texttt{agents/} (5 OpenCode subagents),\\
+    and tracked \texttt{opencode.json}.
+  };
+
+  \node[cli, text width=6.4cm] (t_agy) at (21.0, 5.1) {%
+    \textbf{\texttt{\textasciitilde/.gemini/config/}}\\[2pt]
+    Google Antigravity App + \texttt{agy} CLI \texttt{skills/}\\
+    and \texttt{agents/} (3 Antigravity subagents).
+  };
+
+  \node[cli, text width=6.4cm] (t_claude) at (21.0, 2.0) {%
+    \textbf{\texttt{\textasciitilde/.claude/skills/}}\\[2pt]
+    Claude Code skills (linked automatically if \texttt{\textasciitilde/.claude}\\
+    exists, or via \texttt{./install.sh --include-claude}).
+  };
+
+  % Clean orthogonal arrows (Column 1 -> Column 2)
+  \draw[flow] (manifest.south) -- node[elabel, right=2pt] {sync-external.py} (extcache.north);
+  \draw[flowstrong] (custom.east) -- (installsh.west);
+  \draw[flow] (extcache.east) -- ++(0.55,0) |- ($(installsh.west)+(0,-0.35)$);
+  \draw[flow] (agents.east) -- ++(0.8,0) |- ($(installsh.west)+(0,-0.65)$);
+  \draw[flow] (configs.east) -- ++(1.05,0) |- ($(installsh.west)+(0,-0.95)$);
+  \draw[flow] (manifest.east) -- ++(0.3,0) |- (depmgr.west);
+
+  % Internal Column 2 arrows
+  \draw[flowstrong] (sync5h.north) -- node[elabel, right=2pt] {re-link on diff} (installsh.south);
+  \draw[flow] (weekly.north) -- node[elabel, right=2pt] {--force} (sync5h.south);
+  \draw[flow] (weekly.south) -- node[elabel, right=2pt] {upgrade-all} (depmgr.north);
+  \draw[flowdash] ($(sync5h.east)+(-0.4,0)$) -- ++(0.75,0) |- node[elabel, pos=0.25, right=2pt] {sync-delta} ($(depmgr.east)+(0,0.3)$);
+
+  % Column 2 -> Column 3 arrows
+  \draw[flowstrong] (installsh.east) -- (t_agents.west);
+  \draw[flowstrong] ($(installsh.east)+(0,-0.35)$) -- ++(0.55,0) |- (t_oc.west);
+  \draw[flowstrong] ($(installsh.east)+(0,-0.65)$) -- ++(0.85,0) |- (t_agy.west);
+  \draw[flowdash] ($(installsh.east)+(0,-0.95)$) -- ++(1.15,0) |- (t_claude.west);
+\end{tikzpicture}
+\end{center}
+
+\legendbar
+\newpage
+
+% =====================================================================
+% PAGE 2: BOUNCE ORCHESTRATION LOOP & WATCHDOG RECOVERY
+% =====================================================================
+\pageheader{2. Bounce Orchestration Loop \& Decoupled Watchdog Recovery}{2}{%
+How \texttt{watchdog.py} and \texttt{run.py} alternate bounded waves across Antigravity and OpenCode using live quota probes, 10s cutoff polling, and POSIX exit codes.}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm, y=1cm]
+  % Top generator strip
+  \draw[groupbox] (0, 11.4) rectangle (24.8, 13.7);
+  \node[grouptitle] at (0.3, 13.48) {BOOTSTRAP \& RUN SCAFFOLDING};
+
+  \node[process, text width=7.5cm] (gen) at (4.2, 12.35) {%
+    \textbf{\texttt{generate-supervisor.sh}}\\[2pt]
+    Validates ISO \texttt{cutoff}, copies standalone \texttt{templates/\{run,watchdog\}.py},\\
+    writes \texttt{.env}, \texttt{cutoff}, and initial Markdown run files.
+  };
+
+  \node[state, text width=7.0cm] (envbox) at (12.6, 12.35) {%
+    \textbf{\texttt{.env} + \texttt{cutoff} (Live-Editable)}\\[2pt]
+    \texttt{WAVE\_SECONDS=1440} (24m), \texttt{MIN\_QUOTA\_PCT=5},\\
+    \texttt{REVIEW\_EVERY=3}, \texttt{NO\_PROGRESS\_LIMIT=3}, models.
+  };
+
+  \node[rex, text width=6.4cm] (dashctrl) at (20.9, 12.35) {%
+    \textbf{\texttt{progress-server.py} (Control + UI)}\\[2pt]
+    \texttt{POST /api/cutoff} shifts \texttt{cutoff} live;\\
+    \texttt{POST /api/resume-now} writes \texttt{resume-now}.
+  };
+
+  % Main 3 columns below
+  \draw[groupbox] (0, 0) rectangle (6.6, 10.7);
+  \node[grouptitle] at (0.3, 10.45) {AUTO-RECOVERY LAYER};
+
+  \draw[groupbox] (7.5, 0) rectangle (16.8, 10.7);
+  \node[grouptitle] at (7.8, 10.45) {SUPERVISOR LOOP (\texttt{run.py}) \& LIVE QUOTA GATES};
+
+  \draw[groupbox] (17.7, 0) rectangle (24.8, 10.7);
+  \node[grouptitle] at (18.0, 10.45) {SHARED RUN STATE (\texttt{.opencode-orch/<id>/})};
+
+  % Left column: Watchdog
+  \node[process, text width=5.6cm] (wd) at (3.3, 8.2) {%
+    \textbf{\texttt{watchdog.py} (Outer Wrapper)}\\[2pt]
+    Single-instance \texttt{watchdog.lock}.\\
+    Spawns \texttt{run.py} and monitors exit code.\\
+    Never reads \texttt{status.json} for restarts.
+  };
+
+  \node[quota, text width=5.6cm] (exitcodes) at (3.3, 4.6) {%
+    \textbf{POSIX Exit-Code Contract}\\[2pt]
+    \texttt{0} (\texttt{EXIT\_CLEAN}): complete / cutoff $\rightarrow$ stop\\
+    \texttt{2} (\texttt{EXIT\_MANUAL\_STOP}): Ctrl+C $\rightarrow$ stop\\
+    \texttt{3} (\texttt{EXIT\_LOCK\_HELD}): lock busy $\rightarrow$ stop\\
+    \texttt{1+} (crash): restart after cooldown
+  };
+
+  \node[state, text width=5.6cm] (cooldown) at (3.3, 1.5) {%
+    \textbf{Restart Cooldown Schedule}\\[2pt]
+    \texttt{[30s, 60s, 120s, 300s]}; polls \texttt{cutoff},\\
+    \texttt{complete}, \& \texttt{stop-watchdog} every 2s.
+  };
+
+  % Center column: Supervisor + Quota + Wave
+  \node[process, text width=8.2cm] (runpy) at (12.15, 8.6) {%
+    \textbf{\texttt{run.py} --- Main Orchestration Loop}\\[2pt]
+    Holds \texttt{supervisor.lock}; creates \texttt{bounce-backup/<run-id>};\\
+    launches \texttt{progress-server.py}; optional \texttt{--wait-for-sol-80}\\
+    (waits until Codex 5h $\ge 80\%$ used + 10m grace).
+  };
+
+  \node[quota, text width=3.8cm] (qagy) at (9.95, 5.5) {%
+    \textbf{Antigravity Probe}\\[2pt]
+    \texttt{agy -p /usage}\\
+    \texttt{--output-format json}\\
+    5h \& 7d remaining $\ge 5\%$
+  };
+
+  \node[quota, text width=3.9cm] (qcb) at (14.4, 5.5) {%
+    \textbf{CodexBar Live Probe}\\[2pt]
+    \texttt{codexbar usage}\\
+    \texttt{--provider codex}\\
+    \texttt{100 - usedPercent} $\ge 5\%$
+  };
+
+  \node[process, text width=8.2cm] (wave) at (12.15, 2.0) {%
+    \textbf{\texttt{wave()} --- Bounded Zero-History Execution}\\[2pt]
+    Alternates \texttt{build} and cross-provider \texttt{review} (\texttt{REVIEW\_EVERY=3}).\\
+    Polls \texttt{current\_cutoff()} every \textbf{10s} during \texttt{process.wait()}.\\
+    On timeout/crash: \texttt{terminate()} + writes Fallback Checkpoint.\\
+    \textbf{Stall guard:} \texttt{build} requires git delta; circuit breaker opens at 3.
+  };
+
+  % Right column: Shared Run State
+  \node[state, text width=6.1cm] (handoff) at (21.25, 8.4) {%
+    \textbf{Cross-Wave Memory}\\[2pt]
+    \texttt{handoff.md} (<2p checkpoint + fallback),\\
+    \texttt{ledger.md}, \texttt{message-board.md}
+  };
+
+  \node[quota, text width=6.1cm] (flags) at (21.25, 5.4) {%
+    \textbf{File Control Plane}\\[2pt]
+    \texttt{complete} (all work verified done)\\
+    \texttt{resume-now} (skip 10m handoff grace)\\
+    \texttt{stop-watchdog} (halt auto-restarts)
+  };
+
+  \node[state, text width=6.1cm] (gitref) at (21.25, 3.0) {%
+    \textbf{Git Safety \& Progress}\\[2pt]
+    \texttt{git branch bounce-backup/<run-id>}\\
+    \texttt{git\_state()} HEAD + status delta
+  };
+
+  \node[rex, text width=6.1cm] (telem) at (21.25, 1.0) {%
+    \textbf{Read-Only Telemetry}\\[2pt]
+    \texttt{status.json}, \texttt{watchdog.json}, \texttt{metrics.jsonl}
+  };
+
+  % Arrows
+  \draw[flow] (gen.east) -- node[elabel, above] {writes} (envbox.west);
+  \draw[flowrex] (dashctrl.west) -- node[elabel, above] {edits cutoff} (envbox.east);
+  \draw[flow] (envbox.south) -- ++(0,-0.35) -| (runpy.north);
+  \draw[flow] ($(envbox.south)+(-1.0,0)$) -- ++(0,-0.25) -| (wd.north);
+
+  \draw[flowstrong] ($(wd.east)+(0,0.3)$) -- node[elabel, above] {spawns} ($(runpy.west)+(0,-0.1)$);
+  \draw[flowquota] ($(runpy.west)+(0,-0.65)$) -- ++(-0.55,0) |- node[elabel, pos=0.75, above] {exit 0|1|2|3} (exitcodes.east);
+  \draw[flow] (exitcodes.south) -- node[elabel, right=2pt] {on crash} (cooldown.north);
+  \draw[flowdash] (cooldown.west) -- ++(-0.3,0) |- node[elabel, pos=0.25, left=1pt] {retry} (wd.west);
+
+  \draw[flowquota] ($(runpy.south)+(-2.2,0)$) -- (qagy.north);
+  \draw[flowquota] ($(runpy.south)+(2.2,0)$) -- (qcb.north);
+  \draw[flowstrong] (qagy.south) -- ($(wave.north)+(-2.2,0)$);
+  \draw[flowstrong] (qcb.south) -- ($(wave.north)+(2.2,0)$);
+
+  \draw[flow] (wave.east) -- ++(0.45,0) |- (handoff.west);
+  \draw[flow] ($(wave.east)+(0,0.3)$) -- ++(0.65,0) |- (gitref.west);
+  \draw[flow] ($(runpy.east)+(0,-0.2)$) -- ++(0.45,0) |- (telem.west);
+  \draw[flowdash] (flags.west) -- ++(-0.4,0) |- ($(runpy.east)+(0,0.35)$);
+\end{tikzpicture}
+\end{center}
+
+\legendbar
+\newpage
+
+% =====================================================================
+% PAGE 3: REX 3-TAB WORKSPACE, PROGRESS SERVER & SUBAGENT SPAWNING
+% =====================================================================
+\pageheader{3. Rex 3-Tab Workspace, Progress Server \& Subagent Spawning}{3}{%
+Visual map of the three Rex tabs created by \texttt{rex-workspace.sh}, how \texttt{progress-server.py} serves desktop/iPhone views, and how \texttt{rex-pane-manager.py} spawns workers.}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm, y=1cm]
+  % TAB 1: Orchestrator
+  \draw[groupbox] (0, 7.6) rectangle (7.7, 13.7);
+  \node[grouptitle] at (0.3, 13.48) {TAB 1: ``Orchestrator'' (\texttt{rex-workspace.sh})};
+
+  \node[rex, text width=3.5cm, minimum height=4.8cm] (t1_lead) at (2.15, 10.45) {%
+    \textbf{Active Lead (54\%)}\\[4pt]
+    \texttt{opencode} or \texttt{agy}\\[4pt]
+    Plans waves, writes\\
+    briefs, verifies diffs,\\
+    runs wind-down.\\[4pt]
+    {\tiny\ttfamily swap-lead} flips\\
+    lead $\leftrightarrow$ secondary.
+  };
+
+  \node[rex, text width=2.9cm, minimum height=2.45cm] (t1_sec) at (5.85, 11.62) {%
+    \textbf{Secondary (46\%)}\\[2pt]
+    Backup CLI\\
+    (\texttt{agy} or \texttt{opencode})
+  };
+
+  \node[state, text width=2.9cm, minimum height=2.0cm] (t1_sh) at (5.85, 9.05) {%
+    \textbf{Shell (46\%)}\\[2pt]
+    Clean \texttt{\$SHELL}\\
+    in project root
+  };
+
+  % TAB 2: <Project> Audit
+  \draw[groupbox] (8.4, 7.6) rectangle (17.2, 13.7);
+  \node[grouptitle] at (8.7, 13.48) {TAB 2: ``\textless Project\textgreater\ Audit''};
+
+  \node[process, text width=3.6cm, minimum height=4.8cm] (t2_sup) at (10.6, 10.45) {%
+    \textbf{Supervisor (52\%)}\\[4pt]
+    \texttt{python3 watchdog.py}\\
+    or \texttt{tail -f}\\
+    \texttt{supervisor.log}\\[4pt]
+    Streams live wave\\
+    status \& restarts.
+  };
+
+  \node[rex, text width=3.8cm, minimum height=2.55cm] (t2_srv) at (14.85, 11.58) {%
+    \textbf{Progress Server (48\%)}\\[2pt]
+    \texttt{progress-server.py}\\
+    Polls \texttt{agy}+\texttt{codexbar} (60s)\\
+    Watches run state (5s)
+  };
+
+  \node[quota, text width=3.8cm, minimum height=1.95cm] (t2_cb) at (14.85, 9.03) {%
+    \textbf{CodexBar Cards (48\%)}\\[2pt]
+    \texttt{watch -c -n 60}\\
+    \texttt{codexbar cards}
+  };
+
+  % Remote Viewer Box (Top Right)
+  \draw[groupbox] (17.9, 7.6) rectangle (24.8, 13.7);
+  \node[grouptitle] at (18.2, 13.48) {REMOTE DASHBOARD ACCESS};
+
+  \node[rex, text width=5.9cm] (phone) at (21.35, 11.7) {%
+    \textbf{Desktop / iPhone 15 Pro (Safari \& Lens)}\\[2pt]
+    Auto Dark/Light theme, rendered Markdown\\
+    message board, watchdog status, stacked mobile\\
+    wave cards, and live \texttt{cutoff} controls.
+  };
+
+  \node[state, text width=5.9cm] (netpath) at (21.35, 9.1) {%
+    \textbf{Transport Paths (\texttt{progress-url.txt})}\\[2pt]
+    1. Local loopback (\texttt{127.0.0.1:8765})\\
+    2. Private \textbf{Tailscale Serve} HTTPS\\
+    3. \texttt{rex forward open} port tunnel
+  };
+
+  % BOTTOM ROW: Tab 3+ Subagents Pane Manager -> Spawned CLIs
+  \draw[groupbox] (0, 0) rectangle (12.0, 6.7);
+  \node[grouptitle] at (0.3, 6.45) {TAB 3+: ``Subagents'' --- DYNAMIC PANE DISPATCH};
+
+  \node[process, text width=4.6cm] (w_oc) at (2.8, 4.7) {%
+    \textbf{\texttt{run-opencode.sh}}\\[2pt]
+    Wraps OpenCode subagents with\\
+    \texttt{--agent}, \texttt{--category}, \texttt{--depth}.
+  };
+
+  \node[process, text width=4.6cm] (w_agy) at (2.8, 1.8) {%
+    \textbf{\texttt{run-agy.sh} (Auto-Neon)}\\[2pt]
+    Auto-selects \texttt{gemini-4-neon-*}\\
+    when \texttt{agy models} exposes it,\\
+    else \texttt{gemini-4-hydrogen-high}.
+  };
+
+  \node[rex, text width=5.3cm, minimum height=4.7cm] (panemgr) at (8.85, 3.25) {%
+    \textbf{\texttt{rex-pane-manager.py}}\\[4pt]
+    \textbf{Priority weights:} larger panes for\\
+    \texttt{critical}/\texttt{high}, smaller for \texttt{low}.\\[3pt]
+    \textbf{Depth routing:} \texttt{depth=1} main area;\\
+    \texttt{depth $\ge$ 2} compact sub-zone.\\[3pt]
+    \textbf{Overflow:} max 10 panes/tab $\rightarrow$\\
+    spills into ``\texttt{Subagents 2}''.\\[3pt]
+    \textbf{Zero-token cleanup:} auto-closes\\
+    10m after finish (\texttt{Enter} / \texttt{Ctrl+C}).
+  };
+
+  % Bottom Right: Worker Pools
+  \draw[groupbox] (13.0, 0) rectangle (24.8, 6.7);
+  \node[grouptitle] at (13.3, 6.45) {SPAWNED CLI WORKERS \& MODEL ROUTING POOLS};
+
+  \node[cli, text width=5.1cm] (c_sol) at (16.0, 4.75) {%
+    \textbf{\texttt{opencode run} $\rightarrow$ \texttt{orch-sol}}\\[2pt]
+    GPT-6.2 Sol (\texttt{quick}, \texttt{standard},\\
+    Sol bounce waves, \textasciitilde4$\times$ cheaper)
+  };
+
+  \node[cli, text width=5.1cm] (c_astra) at (21.8, 4.75) {%
+    \textbf{\texttt{opencode run} $\rightarrow$ \texttt{orch-astra}}\\[2pt]
+    GPT-6.2 Astra (\texttt{deep}: architecture,\\
+    root-cause debugging, gap-checks)
+  };
+
+  \node[cli, text width=5.1cm] (c_sonnet) at (16.0, 1.75) {%
+    \textbf{\texttt{opencode run} $\rightarrow$ \texttt{orch-sonnet}}\\[2pt]
+    Claude Sonnet 5.5 (\texttt{standard} \&\\
+    read-only \texttt{orch-reviewer})
+  };
+
+  \node[cli, text width=5.1cm] (c_agy) at (21.8, 1.75) {%
+    \textbf{\texttt{agy --mode auto} $\rightarrow$ Gemini 4}\\[2pt]
+    Neon (auto) / Hydrogen (\texttt{low}--\texttt{xhigh})\\
+    (\texttt{visual-engineering}, 1M context, bounce)
+  };
+
+  % Arrows
+  \draw[flowrex] (t2_srv.east) -- (phone.west);
+  \draw[flowdash] (netpath.north) -- (phone.south);
+  \draw[flowstrong] (t1_lead.south) -- ++(0,-1.1) -| (w_oc.north);
+  \draw[flowstrong] ($(t1_lead.south)+(-0.6,0)$) -- ++(0,-0.65) -| ($(w_agy.west)+(-0.25,0)$) -- (w_agy.west);
+  \draw[flowstrong] (t2_sup.south) -- ++(0,-0.75) -| node[elabel, pos=0.25, above] {bounce waves} (panemgr.north);
+  \draw[flow] (w_oc.east) -- ($(panemgr.west)+(0,1.45)$);
+  \draw[flow] (w_agy.east) -- ($(panemgr.west)+(0,-1.45)$);
+
+  \draw[flowrex] ($(panemgr.east)+(0,1.5)$) -- (c_sol.west);
+  \draw[flowrex] ($(panemgr.east)+(0,0.6)$) -- ++(0.45,0) |- ($(c_astra.north)+(0,0.22)$) -- (c_astra.north);
+  \draw[flowrex] ($(panemgr.east)+(0,-1.5)$) -- (c_sonnet.west);
+  \draw[flowrex] ($(panemgr.east)+(0,-0.6)$) -- ++(0.45,0) |- ($(c_agy.south)+(0,-0.22)$) -- (c_agy.south);
+\end{tikzpicture}
+\end{center}
+
+\legendbar
+\newpage
+
+% =====================================================================
+% PAGE 4: END-TO-END WAVE LIFECYCLE SEQUENCE DIAGRAM
+% =====================================================================
+\pageheader{4. End-to-End Bounce Wave Lifecycle (Chronological Sequence)}{4}{%
+Step-by-step execution trace of one unattended bounce wave, including live 10-second cutoff preemption, fallback checkpointing, and watchdog exit handling.}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm, y=1cm]
+  % Lifelines X positions
+  \def\xUser{1.8}
+  \def\xWD{6.0}
+  \def\xSup{10.4}
+  \def\xQuota{14.8}
+  \def\xRex{19.0}
+  \def\xAgent{23.2}
+
+  % Top participant boxes
+  \node[rex, text width=3.1cm, align=center] (pUser) at (\xUser, 13.0) {\textbf{User / iPhone}\\Dashboard};
+  \node[process, text width=3.0cm, align=center] (pWD) at (\xWD, 13.0) {\textbf{\texttt{watchdog.py}}\\Auto-Recovery};
+  \node[process, text width=3.2cm, align=center] (pSup) at (\xSup, 13.0) {\textbf{\texttt{run.py}}\\Supervisor};
+  \node[quota, text width=3.1cm, align=center] (pQuota) at (\xQuota, 13.0) {\textbf{\texttt{agy} + \texttt{codexbar}}\\Live Quota};
+  \node[rex, text width=3.1cm, align=center] (pRex) at (\xRex, 13.0) {\textbf{\texttt{rex-pane-mgr}}\\Subagents Tab};
+  \node[cli, text width=3.2cm, align=center] (pAgent) at (\xAgent, 13.0) {\textbf{Worker + State}\\CLI, Git, \texttt{handoff}};
+
+  % Vertical dashed lifelines
+  \foreach \x in {\xUser,\xWD,\xSup,\xQuota,\xRex,\xAgent} {
+    \draw[dashed, color=panelborder, line width=0.9pt] (\x, 12.35) -- (\x, 0.4);
+  }
+
+  % Shaded Loop Box
+  \draw[rounded corners=4pt, draw=cProcess, fill=cProcessBg, fill opacity=0.45, line width=0.8pt]
+    (8.6, 3.65) rectangle (24.7, 10.1);
+  \node[font=\scriptsize\bfseries\color{cProcess}, anchor=north west] at (8.75, 10.0)
+    {LOOP: while \texttt{now < cutoff - 240s} and no \texttt{complete} file};
+
+  % Shaded Alt Box (Outcome inside loop)
+  \draw[rounded corners=3pt, draw=cState, fill=cStateBg, fill opacity=0.65, line width=0.7pt]
+    (9.0, 4.6) rectangle (24.4, 6.75);
+  \node[font=\scriptsize\bfseries\color{cState}, anchor=north west] at (9.15, 6.68)
+    {ALT: Clean completion vs. Wave timeout / Live cutoff shortened};
+
+  % Shaded Exit-Code Contract Box (Bottom)
+  \draw[rounded corners=4pt, draw=cQuota, fill=cQuotaBg, fill opacity=0.55, line width=0.8pt]
+    (0.4, 0.65) rectangle (12.2, 3.2);
+  \node[font=\scriptsize\bfseries\color{cQuota}, anchor=north west] at (0.55, 3.1)
+    {EXIT-CODE CONTRACT (No \texttt{status.json} coupling)};
+
+  % Sequence Messages
+  \draw[flowstrong] (\xUser, 11.8) -- node[elabel, above] {1. watchdog.py [--wait]} (\xWD, 11.8);
+  \draw[flowstrong] (\xWD, 11.2) -- node[elabel, above] {2. Spawn run.py (flock)} (\xSup, 11.2);
+  \draw[flow] (\xSup, 10.6) -- node[elabel, above] {3. Create git bounce-backup/<run-id> + auto-start progress-server.py} (\xAgent, 10.6);
+
+  % Inside loop
+  \draw[flowquota] (\xSup, 9.25) -- node[elabel, above] {4. agy /usage + codexbar} (\xQuota, 9.25);
+  \draw[flowdash] (\xQuota, 8.75) -- node[elabel, above] {5. Live 5h/7d remaining \%} (\xSup, 8.75);
+
+  \draw[flowrex] (\xSup, 8.15) -- node[elabel, above] {6. Spawn wave (depth=1, 10m auto-close)} (\xRex, 8.15);
+  \draw[flowrex] (\xRex, 7.65) -- node[elabel, above] {7. agy / opencode run} (\xAgent, 7.65);
+
+  % Live cutoff edit from user
+  \draw[flowdash] (\xUser, 7.15) -- node[elabel, above] {8. Optional live POST /api/cutoff (polled every 10s inside wave())} (\xSup, 7.15);
+
+  % Alt outcomes
+  \draw[flow] (\xAgent, 6.05) -- node[elabel, above] {9a. Clean exit 0 + git commit + updated handoff.md} (\xSup, 6.05);
+  \draw[flowquota] (\xSup, 5.25) -- node[elabel, above] {9b. Timeout / cutoff shortened: terminate() + append Fallback Checkpoint} (\xAgent, 5.25);
+
+  % Telemetry update
+  \draw[flowrex] (\xSup, 4.05) -- node[elabel, above] {10. Write status.json \& metrics.jsonl (streamed every 5s)} (\xUser, 4.05);
+
+  % Exit-code contract outcomes
+  \draw[flow] (\xSup, 2.4) -- node[elabel, above] {11a. Exit 0 / 2 / 3} (\xWD, 2.4);
+  \draw[flow] (\xWD, 1.85) -- node[elabel, above] {Stop cleanly (0 restarts)} (\xUser, 1.85);
+  \draw[flowquota] (\xSup, 1.2) -- node[elabel, above] {11b. Exit 1+ -> cooldown -> restart} (\xWD, 1.2);
+\end{tikzpicture}
+\end{center}
+
+\legendbar
+\end{document}
