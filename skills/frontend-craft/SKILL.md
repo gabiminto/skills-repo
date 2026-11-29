@@ -32,7 +32,7 @@ Unless the user asks for a different brand look, design around this signature di
 3. **One dithered, halftone, or bitmap centerpiece:** Anchor hero sections around a single organic, architectural, or sculptural subject rendered with ordered Bayer dithering, halftone dot matrices, or stippled canvas/photography rather than stock illustrations or generic 3-card grids.
 4. **Curated open-source typography system (strict role separation):** Use the curated SIL OFL font stack bundled in `fonts/` (auto-installed on macOS and Linux by `./install.sh` via `scripts/sync-fonts.py`) rather than generic display defaults like Instrument Serif or JetBrains Mono:
    - **Primary display & hero faces:**
-     - **Redaction** (`Redaction 50`, `Redaction 70`, `Redaction 100` — `@fontsource/redaction-50`, `@fontsource/redaction-70`, `@fontsource/redaction-100`): strongly prefer the **more degraded levels** (`50`, `70`, `100`) for degraded-bitmap editorial headlines and sculptural contrast.
+     - **Redaction** (all 7 grades bundled in `fonts/redaction/`: `Redaction`, `10`, `20`, `35`, `50`, `70`, `100` — `@fontsource/redaction` through `@fontsource/redaction-100`): strongly prefer the **more degraded levels** (`35`, `50`, `70`, `100`) for degraded-bitmap editorial headlines and sculptural contrast.
      - **Funnel Display** (`Funnel Display` via Google Fonts / `font-funnel-display`): geometric display headings with tight negative tracking (`letter-spacing: -0.08em` to `-0.06em`).
      - **Bagnard** (`@fontsource/bagnard` / `sebsan/Bagnard`): raw carved display serif alternative.
    - **Technical, pixel, and schematic monospace:**

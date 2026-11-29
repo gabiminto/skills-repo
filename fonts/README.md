@@ -14,7 +14,7 @@ Running `./install.sh --uninstall` cleanly removes the hub-managed `skills-hub/`
 - `fonts/departure-mono/` — Departure Mono (technical/pixel mono)
 - `fonts/geist-pixel/` — Geist Pixel (pixel display/schematic accents)
 - `fonts/geist-mono/` — Geist Mono (technical monospace)
-- `fonts/redaction/` — Redaction 50, 70, 100 (degraded bitmap-serif display)
+- `fonts/redaction/` — Redaction (all 7 grades: base 0, 10, 20, 35, 50, 70, 100; prefer the more degraded grades for display)
 - `fonts/funnel-display/` — Funnel Display (tight-tracked `-0.08em` to `-0.06em` display)
 - `fonts/bagnard/` — Bagnard (carved display serif)
 - `fonts/borges/` — Borges (background texture only, locked at `-0.08em`)

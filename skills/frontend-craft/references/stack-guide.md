@@ -33,7 +33,7 @@ Use this reference when deciding which library fits a specific UI job or when ru
 
 | Role | Fonts | Package / Source | Styling & Guardrails |
 | :--- | :--- | :--- | :--- |
-| Display / Hero | **Redaction (50, 70, 100)** | Homebrew `font-redaction-{50,70,100}`, npm `@fontsource/redaction-{50,70,100}` | Prefer the more degraded grades (`50`, `70`, `100`) |
+| Display / Hero | **Redaction (0, 10, 20, 35, 50, 70, 100)** | Bundled in `fonts/redaction/`, npm `@fontsource/redaction-{10..100}` | All 7 grades bundled; prefer the more degraded grades (`35`, `50`, `70`, `100`) |
 | Display / Hero | **Funnel Display** | Homebrew `font-funnel-display`, Google Fonts `Funnel Display` | Tighten tracking: `letter-spacing: -0.08em` to `-0.06em` |
 | Display / Hero | **Bagnard** | npm `@fontsource/bagnard` (`sebsan/Bagnard`) | Sculptural carved display serif |
 | Pixel / Technical Mono | **Departure Mono**, **Geist Pixel**, **Geist Mono** | Homebrew `font-departure-mono`, `font-geist-pixel`, `font-geist-mono`; npm `geist` | Telemetry, callouts, schematics, tables, specs |
