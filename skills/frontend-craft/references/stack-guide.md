@@ -7,16 +7,20 @@ Concrete component patterns synthesized from the curated UI stack (`shadcn/ui`, 
 | Skill | Responsibility | Guardrail |
 | :--- | :--- | :--- |
 | **`frontend-craft`** | Aesthetic direction (minimal two-tone palette, ordered Bayer dithering, bundled SIL OFL typography, tonal surface restraint) | Owns look, palette, dithering, and font rules |
+| **`dithercn`** | Dither engine & 4-technique selection (WebGL/canvas fields, static SVG `<pattern>` fills, CSS mask dithers, image passes) | Always bind to `--dither-ink` / `--dither-paper` and clear tone (`0–0.2`) behind readable text |
 | **`shadcn`** | Real `shadcn/ui` CLI workflow (`info --json`, `docs`, `add --dry-run`), CVA variants, Radix/Base UI composition | Keep `frontend-craft` semantic tokens and tonal surfaces (no harsh borders) |
 | **`ui-design-brain`** | 60+ component ergonomics (8px grid, single primary CTA per section, sticky right-aligned tables, skeleton states, no rainbow badges) | Apply `frontend-craft` fonts & two-tone tokens rather than generic SaaS blue |
 | **`web-design-guidelines`** | Final `file:line` accessibility, contrast, spacing, and interaction audit | Run once after build, fix in one batch |
 
-## 2. Modern Surface & Anti-Clutter Rules
+## 2. Modern Surface & Dither Placement Rules
 
-- **Tonal separation, not boxed rectangles:** Use 2–3 close tonal levels (`--bg` canvas, `--surface` elevated region, `--surface-subtle` inset control) with `10px–14px` radii. Reserve `1px` borders for interactive inputs and whisper-quiet row dividers (`opacity 0.08–0.12`).
+- **Tonal separation, not boxed rectangles:** Use 2–3 close tonal levels (`--bg` canvas, `--surface` elevated region, `--surface-sub` inset control) with `10px–16px` radii. Reserve subtle seams (`opacity 0.08`) for repeated list/table rows.
 - **One primary CTA per section:** Use verb-first labels (`Queue request`, `Set end time`, `Save changes`), never vague `Submit`.
 - **Restrained badges:** Max 1–2 words, muted tonal fill instead of bright rainbow borders.
-- **Ordered dithering:** Use a real 4×4 Bayer dithered `<canvas>` as a commanding hero visual on `Persuade`/`Experience` pages, or a quiet, compact live dithered activity/telemetry strip on `Operate` dashboards.
+- **Element-matched dithering (`dithercn`):**
+  - *Backgrounds:* Continuous `[0, 1]` Bayer field behind the page or section (`isolate` + `-z-10` + `pointer-events-none`), cleared to `0–0.2` behind text and peaking near margins/edges.
+  - *Meters & charts:* Static SVG `<pattern>` fills (sparse `6–12%` empty track + dense value fill).
+  - *Controls & transitions:* CSS/SVG mask fills (hover-thickening buttons, dithered skeletons, ink-to-paper edge fades) with zero JS cost.
 
 ## 3. Concrete Component Recipes
 

@@ -702,8 +702,10 @@ DASHBOARD_HTML = r"""<!doctype html>
     color-scheme: light dark;
     /* Calm tonal two-tone light surface (Paper) — no harsh borders */
     --bg: #f2ede4;
-    --surface: #faf7f0;
-    --surface-sub: #ebe5d9;
+    --surface: rgba(250, 247, 240, 0.90);
+    --surface-sub: rgba(235, 229, 217, 0.88);
+    --dither-ink: #16181a;
+    --dither-paper: #f2ede4;
     --seam: rgba(22, 24, 26, 0.08);
     --ink: #16181a;
     --muted: rgba(22, 24, 26, 0.54);
@@ -729,8 +731,10 @@ DASHBOARD_HTML = r"""<!doctype html>
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --bg: #101214;
-      --surface: #171a1e;
-      --surface-sub: #20242a;
+      --surface: rgba(23, 26, 30, 0.88);
+      --surface-sub: rgba(32, 36, 42, 0.88);
+      --dither-ink: #ece7dc;
+      --dither-paper: #101214;
       --seam: rgba(236, 231, 220, 0.08);
       --ink: #ece7dc;
       --muted: rgba(236, 231, 220, 0.54);
@@ -751,8 +755,10 @@ DASHBOARD_HTML = r"""<!doctype html>
   :root[data-theme="dark"] {
     color-scheme: dark;
     --bg: #101214;
-    --surface: #171a1e;
-    --surface-sub: #20242a;
+    --surface: rgba(23, 26, 30, 0.88);
+    --surface-sub: rgba(32, 36, 42, 0.88);
+    --dither-ink: #ece7dc;
+    --dither-paper: #101214;
     --seam: rgba(236, 231, 220, 0.08);
     --ink: #ece7dc;
     --muted: rgba(236, 231, 220, 0.54);
@@ -795,7 +801,19 @@ DASHBOARD_HTML = r"""<!doctype html>
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
+  #bgDither {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 0;
+    pointer-events: none;
+    image-rendering: pixelated;
+  }
+
   .wrap {
+    position: relative;
+    z-index: 1;
     max-width: 1240px;
     margin: 0 auto;
     padding: 0 max(24px, env(safe-area-inset-right)) max(64px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
@@ -810,7 +828,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     position: sticky;
     top: 0;
     z-index: 30;
-    background: var(--bg);
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     padding: 18px 0 16px;
     display: flex;
     flex-wrap: wrap;
@@ -892,8 +912,23 @@ DASHBOARD_HTML = r"""<!doctype html>
   }
   .btn:hover { opacity: 0.86; }
   .btn-primary {
+    position: relative;
+    overflow: hidden;
     background: var(--ink);
     color: var(--bg);
+  }
+  .btn-primary::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.14;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect x='0' y='0' width='1' height='1' fill='%23888'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%23888'/%3E%3C/svg%3E");
+    transition: opacity 160ms ease;
+  }
+  .btn-primary:hover::after {
+    opacity: 0.34;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect x='0' y='0' width='2' height='1' fill='%23888'/%3E%3Crect x='2' y='2' width='2' height='1' fill='%23888'/%3E%3Crect x='1' y='3' width='1' height='1' fill='%23888'/%3E%3C/svg%3E");
   }
   .btn-danger {
     background: var(--err-soft);
@@ -1071,16 +1106,16 @@ DASHBOARD_HTML = r"""<!doctype html>
   .quota-val.ok { color: var(--ok); }
   .quota-val.warn { color: var(--warn); }
   .quota-val.err { color: var(--err); }
-  .track {
-    height: 6px;
-    border-radius: 999px;
-    background: var(--surface-sub);
+  .dither-meter {
+    width: 100%;
+    height: 12px;
+    display: block;
+    border-radius: 4px;
     overflow: hidden;
   }
-  .fill { height: 100%; border-radius: 999px; transition: width 220ms ease; }
-  .fill.ok { background: var(--ok); }
-  .fill.warn { background: var(--warn); }
-  .fill.err { background: var(--err); }
+  .dither-meter.ok { color: var(--ok); }
+  .dither-meter.warn { color: var(--warn); }
+  .dither-meter.err { color: var(--err); }
 
   /* Delayed Requests / Sleep-Mode Inbox */
   .inbox-grid {
@@ -1304,6 +1339,20 @@ DASHBOARD_HTML = r"""<!doctype html>
 </style>
 </head>
 <body>
+<canvas id="bgDither" aria-hidden="true"></canvas>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <pattern id="dither-track" width="8" height="8" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="2" height="2" fill="currentColor" opacity="0.24" />
+      <rect x="4" y="4" width="2" height="2" fill="currentColor" opacity="0.24" />
+    </pattern>
+    <pattern id="dither-fill" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="2" height="2" fill="currentColor" opacity="0.92" />
+      <rect x="2" y="2" width="2" height="2" fill="currentColor" opacity="0.92" />
+      <rect x="2" y="0" width="2" height="2" fill="currentColor" opacity="0.48" />
+    </pattern>
+  </defs>
+</svg>
 <div class="grain" aria-hidden="true"></div>
 <div class="toast-host" id="toastHost" aria-live="polite"></div>
 
@@ -1492,6 +1541,7 @@ function setTheme(mode) {
     const el = document.getElementById('theme-' + m);
     if (el) el.classList.toggle('active', m === mode);
   });
+  drawBgDither();
   drawDitherBanner();
 }
 (function initTheme() {
@@ -1623,6 +1673,52 @@ function hexToRgb(hex) {
   const c = hex.trim().replace('#', '');
   return [parseInt(c.slice(0,2),16), parseInt(c.slice(2,4),16), parseInt(c.slice(4,6),16)];
 }
+function drawBgDither() {
+  const canvas = document.getElementById('bgDither');
+  if (!canvas) return;
+  const cell = 3;
+  const w = Math.max(120, Math.ceil(window.innerWidth / cell));
+  const h = Math.max(90, Math.ceil(window.innerHeight / cell));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
+  const s = getComputedStyle(document.documentElement);
+  const paper = hexToRgb(s.getPropertyValue('--dither-paper'));
+  const ink = hexToRgb(s.getPropertyValue('--dither-ink'));
+  const st = LAST_DATA?.status?.state || 'interactive';
+  const drift = DITHER_PHASE * (st === 'running_wave' ? 0.55 : 0.22);
+
+  for (let y = 0; y < h; y++) {
+    const yn = y / h;
+    for (let x = 0; x < w; x++) {
+      const xn = x / w;
+      const edgeX = Math.pow(Math.abs(xn - 0.5) * 2.0, 1.65);
+      const topFade = Math.max(0, 1.0 - yn * 2.2) * 0.44;
+      const bottomCorner = Math.max(0, (yn - 0.55) * 1.45) * edgeX * 0.48;
+      const contour =
+        Math.sin(xn * 6.5 + yn * 4.2 - drift) * 0.14 +
+        Math.cos(xn * 11.0 - yn * 7.5 + drift * 0.7) * 0.08;
+      const rawTone = edgeX * 0.46 + topFade + bottomCorner + contour * (0.35 + edgeX * 0.65);
+      const tone = Math.max(0, Math.min(0.40, rawTone));
+      const t = BAYER4[y & 3][x & 3];
+      const idx = (y * w + x) * 4;
+      if (tone > t) {
+        data[idx]     = Math.round(paper[0] + (ink[0] - paper[0]) * 0.42);
+        data[idx + 1] = Math.round(paper[1] + (ink[1] - paper[1]) * 0.42);
+        data[idx + 2] = Math.round(paper[2] + (ink[2] - paper[2]) * 0.42);
+      } else {
+        data[idx] = paper[0]; data[idx + 1] = paper[1]; data[idx + 2] = paper[2];
+      }
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 function drawDitherBanner() {
   const canvas = document.getElementById('ditherBanner');
   if (!canvas) return;
@@ -1670,7 +1766,10 @@ function renderMeter(label, pct, detail) {
         <span>${esc(label)}</span>
         <span class="quota-val ${cls}">${clamped}%${detail ? ' · ' + esc(detail) : ''}</span>
       </div>
-      <div class="track"><div class="fill ${cls}" style="width:${clamped}%"></div></div>
+      <svg class="dither-meter ${cls}" viewBox="0 0 200 12" preserveAspectRatio="none" role="meter" aria-label="${esc(label)}" aria-valuenow="${clamped}" aria-valuemin="0" aria-valuemax="100">
+        <rect x="0" y="0" width="200" height="12" fill="url(#dither-track)" />
+        <rect x="0" y="0" width="${clamped * 2}" height="12" fill="url(#dither-fill)" />
+      </svg>
     </div>`;
 }
 
@@ -1980,6 +2079,7 @@ async function fetchState() {
 
   renderWaves(d.metrics || []);
   renderDocs();
+  drawBgDither();
   drawDitherBanner();
 }
 
@@ -2020,12 +2120,15 @@ async function refreshUsage() {
 const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 function tickDither() {
   if (!prefersReduced) {
-    DITHER_PHASE += 0.045;
+    DITHER_PHASE += 0.035;
+    drawBgDither();
     drawDitherBanner();
     requestAnimationFrame(tickDither);
   }
 }
 
+window.addEventListener('resize', drawBgDither);
+drawBgDither();
 fetchState();
 setInterval(fetchState, 5000);
 if (!prefersReduced) requestAnimationFrame(tickDither);

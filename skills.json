@@ -135,6 +135,14 @@
       "mode": "single"
     },
     {
+      "name": "dithercn",
+      "type": "git",
+      "repo": "https://github.com/opencoredev/dithercn.git",
+      "ref": "main",
+      "subpath": "skills/dithercn",
+      "mode": "single"
+    },
+    {
       "name": "draw-icons",
       "type": "git",
       "repo": "https://github.com/ronykax/skills.git",
