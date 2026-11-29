@@ -30,7 +30,20 @@ Unless the user asks for a different brand look, design around this signature di
 1. **Minimal two-tone palette (any hue, not locked to green):** Pick one deep matte ground (or warm paper ground) plus one crisp contrasting ink, and at most one sharp micro-accent for live status pips or active states. Examples: obsidian `#0E1518` + chalk `#EAE5DA` + vermilion `#E84D2A`; forest `#284434` + bone `#EAE5D9` + chartreuse `#D7F25A`; midnight `#11131C` + parchment `#ECE8DF` + violet `#9D7AF5`; warm stone `#F3EFE6` + charcoal `#17191C` + cobalt `#1F4EE8`.
 2. **Matte texture over gloss:** Add a subtle analog film-grain or paper-noise overlay (`SVG feTurbulence` at 3-5% opacity) instead of glossy SaaS gradients, glassmorphism, or heavy drop shadows.
 3. **One dithered, halftone, or bitmap centerpiece:** Anchor hero sections around a single organic, architectural, or sculptural subject rendered with ordered Bayer dithering, halftone dot matrices, or stippled canvas/photography rather than stock illustrations or generic 3-card grids.
-4. **Editorial serif + utilitarian monospace pairing:** Pair a high-contrast display serif (such as *Instrument Serif*, *Cormorant Garamond*, or *Newsreader*) or wide technical display mono with crisp monospace (*JetBrains Mono* or *IBM Plex Mono*) for `11px-12px` tabular telemetry, coordinates, figure captions (`Fig. 1`), and dictionary-style micro-definitions.
+4. **Curated open-source typography system (strict role separation):** Use the user's curated font stack tracked in `skills.json` rather than generic display defaults like Instrument Serif or JetBrains Mono:
+   - **Primary display & hero faces:**
+     - **Redaction** (`Redaction 50`, `Redaction 70`, `Redaction 100` — `@fontsource/redaction-50`, `@fontsource/redaction-70`, `@fontsource/redaction-100`): strongly prefer the **more degraded levels** (`50`, `70`, `100`) for degraded-bitmap editorial headlines and sculptural contrast.
+     - **Funnel Display** (`Funnel Display` via Google Fonts / `font-funnel-display`): geometric display headings with tight negative tracking (`letter-spacing: -0.08em` to `-0.06em`).
+     - **Bagnard** (`@fontsource/bagnard` / `sebsan/Bagnard`): raw carved display serif alternative.
+   - **Technical, pixel, and schematic monospace:**
+     - **Departure Mono** (`font-departure-mono`): lo-fi pixel monospace at `11px` increments for callouts, badges, and telemetry.
+     - **Geist Pixel** (`font-geist-pixel` / `geist`): pixel-grid accents, status pills, and schematic markers.
+     - **Geist Mono** (`font-geist-mono` / `@fontsource-variable/geist-mono`): crisp technical monospace for specs, tables, and code.
+   - **Sparing / non-readable accent faces (strict constraints):**
+     - **Borges** (`letter-spacing: -0.08em` locked so glyphs stay connected): **background or decorative texture details only** — never for readable copy.
+     - **Magyar Nemzet** (SIL OFL): use **sparingly** (stamps, archival marks, isolated micro-details) — **never** as a header/hero and **never** as default readable body text.
+     - **Ribes** (SIL OFL): use **sparingly** (short expressive accents/tags) — **never** as default readable body text.
+   - **Normal body copy & subtext:** **Inter** (`font-inter`) or **Poppins** (`font-poppins`), or **Buenard** (`font-buenard`, SIL OFL) when a readable serif body face is required.
 5. **1px technical schematic overlays:** Use crisp `1px` orthogonal elbow callout leaders pointing from the centerpiece to real data points, quiet registration marks (`[x]`, dot matrices, compass/heading dials), and thin pill badges (`LIVE GRID`, `[ k-of-n ]`). Let content breathe directly on the matte ground with hairline dividers instead of boxing everything into rounded SaaS cards.
 
 ## Step 3: Write a Short Design Plan Before Coding

@@ -29,6 +29,19 @@ Use this reference when deciding which library fits a specific UI job or when ru
 - **Tremor** (`tremorlabs/tremor`): Default for fast analytics dashboards (KPI metric cards, delta badges, sparklines, bar lists) built on Tailwind, Radix, and Recharts.
 - **Tabler Icons** (`tabler/tabler-icons`): Default icon set across navigation, actions, and empty states. Standardize size (`16px`/`20px`) and stroke width (`1.75` or `2`) per surface so icons never look mismatched.
 
-## 5. Isolation and Verification
+## 5. Curated Open-Source Typography Roles
+
+| Role | Fonts | Package / Source | Styling & Guardrails |
+| :--- | :--- | :--- | :--- |
+| Display / Hero | **Redaction (50, 70, 100)** | Homebrew `font-redaction-{50,70,100}`, npm `@fontsource/redaction-{50,70,100}` | Prefer the more degraded grades (`50`, `70`, `100`) |
+| Display / Hero | **Funnel Display** | Homebrew `font-funnel-display`, Google Fonts `Funnel Display` | Tighten tracking: `letter-spacing: -0.08em` to `-0.06em` |
+| Display / Hero | **Bagnard** | npm `@fontsource/bagnard` (`sebsan/Bagnard`) | Sculptural carved display serif |
+| Pixel / Technical Mono | **Departure Mono**, **Geist Pixel**, **Geist Mono** | Homebrew `font-departure-mono`, `font-geist-pixel`, `font-geist-mono`; npm `geist` | Telemetry, callouts, schematics, tables, specs |
+| Background Texture Only | **Borges** | Manual local font | Lock `letter-spacing: -0.08em` so glyphs connect; never readable copy |
+| Sparing Accent Only | **Magyar Nemzet** | Manual local font (SIL OFL) | Sparing archival details only; never header/hero, never body text |
+| Sparing Accent Only | **Ribes** | Manual local font (SIL OFL) | Sparing display accents/tags only; never default body text |
+| Normal Body & Subtext | **Inter**, **Poppins**, **Buenard** | Homebrew `font-inter`, `font-poppins`, `font-buenard`; Google Fonts | Clean readable prose; use **Buenard** when serif body is needed |
+
+## 6. Isolation and Verification
 
 - **Storybook** (`storybookjs/storybook`): Build and verify shared components in isolation across every state (`default`, `hover/focus`, `loading`, `empty`, `error`, `disabled`, `dark`, `light`, and `390px` mobile) before integrating them into complex pages.

@@ -86,6 +86,156 @@
         "linux": "curl -fsSL https://raw.githubusercontent.com/google-gemini/gemini-api-cli/main/scripts/install.sh | bash"
       },
       "uninstall": {}
+    },
+    {
+      "name": "font-departure-mono",
+      "check_glob": ["~/Library/Fonts/*DepartureMono*", "~/.local/share/fonts/*DepartureMono*"],
+      "description": "Departure Mono (SIL OFL) lo-fi pixel monospace font for technical telemetry and schematics",
+      "required_by": ["frontend-craft"],
+      "install": {
+        "macos": "brew install --cask font-departure-mono"
+      },
+      "upgrade": {
+        "macos": "brew upgrade --cask font-departure-mono"
+      },
+      "uninstall": {
+        "macos": "brew uninstall --cask font-departure-mono"
+      }
+    },
+    {
+      "name": "font-geist-pixel",
+      "check_glob": ["~/Library/Fonts/*GeistPixel*", "~/.local/share/fonts/*GeistPixel*"],
+      "description": "Geist Pixel (SIL OFL 1.1) bitmap/pixel display family from Vercel",
+      "required_by": ["frontend-craft"],
+      "install": {
+        "macos": "brew install --cask font-geist-pixel"
+      },
+      "upgrade": {
+        "macos": "brew upgrade --cask font-geist-pixel"
+      },
+      "uninstall": {
+        "macos": "brew uninstall --cask font-geist-pixel"
+      }
+    },
+    {
+      "name": "font-geist-mono",
+      "check_glob": ["~/Library/Fonts/*GeistMono*", "~/.local/share/fonts/*GeistMono*"],
+      "description": "Geist Mono (SIL OFL 1.1) architectural monospace font for telemetry, specs, and code",
+      "required_by": ["frontend-craft"],
+      "install": {
+        "macos": "brew install --cask font-geist-mono"
+      },
+      "upgrade": {
+        "macos": "brew upgrade --cask font-geist-mono"
+      },
+      "uninstall": {
+        "macos": "brew uninstall --cask font-geist-mono"
+      }
+    },
+    {
+      "name": "font-redaction-50",
+      "check_glob": ["~/Library/Fonts/*Redaction50*", "~/.local/share/fonts/*Redaction50*"],
+      "description": "Redaction 50 (SIL OFL) mid-degraded bitmap-serif display font",
+      "required_by": ["frontend-craft"],
+      "install": {
+        "macos": "brew install --cask font-redaction-50"
+      },
+      "upgrade": {
+        "macos": "brew upgrade --cask font-redaction-50"
+      },
+      "uninstall": {
+        "macos": "brew uninstall --cask font-redaction-50"
+      }
+    },
+    {
+      "name": "font-redaction-70",
+      "check_glob": ["~/Library/Fonts/*Redaction70*", "~/.local/share/fonts/*Redaction70*"],
+      "description": "Redaction 70 (SIL OFL) strongly degraded bitmap-serif display font",
+      "required_by": ["frontend-craft"],
+      "install": {
+        "macos": "brew install --cask font-redaction-70"
+      },
+      "upgrade": {
+        "macos": "brew upgrade --cask font-redaction-70"
+      },
+      "uninstall": {
+        "macos": "brew uninstall --cask font-redaction-70"
+      }
+    },
+    {
+      "name": "font-redaction-100",
+      "check_glob": ["~/Library/Fonts/*Redaction100*", "~/.local/share/fonts/*Redaction100*"],
+      "description": "Redaction 100 (SIL OFL) maximum-degradation bitmap-serif display font",
+      "required_by": ["frontend-craft"],
+      "install": {
+        "macos": "brew install --cask font-redaction-100"
+      },
+      "upgrade": {
+        "macos": "brew upgrade --cask font-redaction-100"
+      },
+      "uninstall": {
+        "macos": "brew uninstall --cask font-redaction-100"
+      }
+    },
+    {
+      "name": "font-funnel-display",
+      "check_glob": ["~/Library/Fonts/*FunnelDisplay*", "~/.local/share/fonts/*FunnelDisplay*"],
+      "description": "Funnel Display (SIL OFL) geometric display font (use with tight -0.08em to -0.06em tracking)",
+      "required_by": ["frontend-craft"],
+      "install": {
+        "macos": "brew install --cask font-funnel-display"
+      },
+      "upgrade": {
+        "macos": "brew upgrade --cask font-funnel-display"
+      },
+      "uninstall": {
+        "macos": "brew uninstall --cask font-funnel-display"
+      }
+    },
+    {
+      "name": "font-inter",
+      "check_glob": ["~/Library/Fonts/*Inter*", "~/.local/share/fonts/*Inter*"],
+      "description": "Inter (SIL OFL) clean UI sans-serif for normal body copy and subtext",
+      "required_by": ["frontend-craft"],
+      "install": {
+        "macos": "brew install --cask font-inter"
+      },
+      "upgrade": {
+        "macos": "brew upgrade --cask font-inter"
+      },
+      "uninstall": {
+        "macos": "brew uninstall --cask font-inter"
+      }
+    },
+    {
+      "name": "font-poppins",
+      "check_glob": ["~/Library/Fonts/*Poppins*", "~/.local/share/fonts/*Poppins*"],
+      "description": "Poppins (SIL OFL) geometric sans-serif for normal body copy and subtext",
+      "required_by": ["frontend-craft"],
+      "install": {
+        "macos": "brew install --cask font-poppins"
+      },
+      "upgrade": {
+        "macos": "brew upgrade --cask font-poppins"
+      },
+      "uninstall": {
+        "macos": "brew uninstall --cask font-poppins"
+      }
+    },
+    {
+      "name": "font-buenard",
+      "check_glob": ["~/Library/Fonts/*Buenard*", "~/.local/share/fonts/*Buenard*"],
+      "description": "Buenard (SIL OFL) art-book serif for readable serif body copy when required",
+      "required_by": ["frontend-craft"],
+      "install": {
+        "macos": "brew install --cask font-buenard"
+      },
+      "upgrade": {
+        "macos": "brew upgrade --cask font-buenard"
+      },
+      "uninstall": {
+        "macos": "brew uninstall --cask font-buenard"
+      }
     }
   ],
   "external_skills": [
