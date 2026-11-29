@@ -18,7 +18,6 @@ Running `./install.sh --uninstall` cleanly removes the hub-managed `skills-hub/`
 - `fonts/funnel-display/` — Funnel Display (tight-tracked `-0.08em` to `-0.06em` display)
 - `fonts/bagnard/` — Bagnard (carved display serif)
 - `fonts/borges/` — Borges (background texture only, locked at `-0.08em`)
-- `fonts/magyar-nemzet/` — Magyar Nemzet (sparing archival accent only; never header/hero or body)
 - `fonts/ribes/` — Ribes (sparing display accent only; never default body)
 - `fonts/inter/` — Inter (body & subtext)
 - `fonts/poppins/` — Poppins (body & subtext)

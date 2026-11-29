@@ -41,7 +41,6 @@ Unless the user asks for a different brand look, design around this signature di
      - **Geist Mono** (`font-geist-mono` / `@fontsource-variable/geist-mono`): crisp technical monospace for specs, tables, and code.
    - **Sparing / non-readable accent faces (strict constraints):**
      - **Borges** (`letter-spacing: -0.08em` locked so glyphs stay connected): **background or decorative texture details only** — never for readable copy.
-     - **Magyar Nemzet** (SIL OFL): use **sparingly** (stamps, archival marks, isolated micro-details) — **never** as a header/hero and **never** as default readable body text.
      - **Ribes** (SIL OFL): use **sparingly** (short expressive accents/tags) — **never** as default readable body text.
    - **Normal body copy & subtext:** **Inter** (`font-inter`) or **Poppins** (`font-poppins`), or **Buenard** (`font-buenard`, SIL OFL) when a readable serif body face is required.
 5. **1px technical schematic overlays:** Use crisp `1px` orthogonal elbow callout leaders pointing from the centerpiece to real data points, quiet registration marks (`[x]`, dot matrices, compass/heading dials), and thin pill badges (`LIVE GRID`, `[ k-of-n ]`). Let content breathe directly on the matte ground with hairline dividers instead of boxing everything into rounded SaaS cards.

@@ -37,9 +37,8 @@ Use this reference when deciding which library fits a specific UI job or when ru
 | Display / Hero | **Funnel Display** | Homebrew `font-funnel-display`, Google Fonts `Funnel Display` | Tighten tracking: `letter-spacing: -0.08em` to `-0.06em` |
 | Display / Hero | **Bagnard** | npm `@fontsource/bagnard` (`sebsan/Bagnard`) | Sculptural carved display serif |
 | Pixel / Technical Mono | **Departure Mono**, **Geist Pixel**, **Geist Mono** | Homebrew `font-departure-mono`, `font-geist-pixel`, `font-geist-mono`; npm `geist` | Telemetry, callouts, schematics, tables, specs |
-| Background Texture Only | **Borges** | Manual local font | Lock `letter-spacing: -0.08em` so glyphs connect; never readable copy |
-| Sparing Accent Only | **Magyar Nemzet** | Manual local font (SIL OFL) | Sparing archival details only; never header/hero, never body text |
-| Sparing Accent Only | **Ribes** | Manual local font (SIL OFL) | Sparing display accents/tags only; never default body text |
+| Background Texture Only | **Borges** | Bundled in `fonts/borges/` (`collletttivo/borges`) | Lock `letter-spacing: -0.08em` so glyphs connect; never readable copy |
+| Sparing Accent Only | **Ribes** | Bundled in `fonts/ribes/` (SIL OFL) | Sparing display accents/tags only; never default body text |
 | Normal Body & Subtext | **Inter**, **Poppins**, **Buenard** | Homebrew `font-inter`, `font-poppins`, `font-buenard`; Google Fonts | Clean readable prose; use **Buenard** when serif body is needed |
 
 ## 6. Isolation and Verification
