@@ -5,7 +5,10 @@
       "name": "opencode",
       "check_cmd": "opencode",
       "description": "OpenCode V2 CLI coding agent",
-      "required_by": ["orchestrator", "bounce-orchestration"],
+      "required_by": [
+        "orchestrator",
+        "bounce-orchestration"
+      ],
       "install": {
         "brew": "brew install anomalyco/tap/opencode-v2",
         "macos": "curl -fsSL https://opencode.ai/install | bash",
@@ -24,7 +27,10 @@
       "name": "antigravity",
       "check_cmd": "agy",
       "description": "Google Antigravity CLI (agy)",
-      "required_by": ["orchestrator", "bounce-orchestration"],
+      "required_by": [
+        "orchestrator",
+        "bounce-orchestration"
+      ],
       "install": {
         "brew": "brew install --cask antigravity-cli",
         "macos": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
@@ -43,7 +49,10 @@
       "name": "codexbar",
       "check_cmd": "codexbar",
       "description": "CodexBar CLI for live multi-provider quota checks (Codex, Antigravity, Claude)",
-      "required_by": ["orchestrator", "bounce-orchestration"],
+      "required_by": [
+        "orchestrator",
+        "bounce-orchestration"
+      ],
       "install": {
         "macos": "brew install --cask steipete/tap/codexbar && { command -v codexbar >/dev/null 2>&1 || ln -sf /Applications/CodexBar.app/Contents/Helpers/CodexBarCLI /opt/homebrew/bin/codexbar; }",
         "linux": "brew install steipete/tap/codexbar"
@@ -61,7 +70,9 @@
       "name": "limrun-cli",
       "check_cmd": "lim",
       "description": "Limrun CLI for remote Xcode builds and iOS simulators",
-      "required_by": ["limrun-xcode"],
+      "required_by": [
+        "limrun-xcode"
+      ],
       "install": {
         "npm": "npm install -g lim"
       },
@@ -76,7 +87,9 @@
       "name": "gemini-api",
       "check_cmd": "gemini-api",
       "description": "Google Gemini API CLI for media generation, multimodal analysis, transcription, and managed agents",
-      "required_by": ["gemini-api", "gemini-frontend-design"],
+      "required_by": [
+        "gemini-api"
+      ],
       "install": {
         "macos": "curl -fsSL https://raw.githubusercontent.com/google-gemini/gemini-api-cli/main/scripts/install.sh | bash",
         "linux": "curl -fsSL https://raw.githubusercontent.com/google-gemini/gemini-api-cli/main/scripts/install.sh | bash"
@@ -95,14 +108,6 @@
       "repo": "https://github.com/vercel-labs/skills.git",
       "ref": "main",
       "subpath": "skills/find-skills",
-      "mode": "single"
-    },
-    {
-      "name": "gemini-frontend-design",
-      "type": "git",
-      "repo": "https://github.com/google-gemini/demolab.git",
-      "ref": "main",
-      "subpath": "skills/gemini-frontend-design",
       "mode": "single"
     },
     {

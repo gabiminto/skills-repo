@@ -315,11 +315,92 @@ def terminate(process):
             pass
 
 
-def build_wave_prompt(deadline_time, mode: str) -> str:
+def consume_delayed_requests(viewer: str) -> bool:
+    """Mark unread delayed requests as viewed (one-way user receipt) and write model inbox."""
+    req_path = RUN / "delayed-requests.json"
+    inbox_path = RUN / "pending-user-requests.md"
+    if not req_path.is_file():
+        return False
+    try:
+        data = json.loads(req_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    items = data.get("requests")
+    if not isinstance(items, list):
+        return False
+
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    changed = False
+    for it in items:
+        if it.get("status") == "pending" and it.get("viewed_at") is None:
+            it["status"] = "viewed"
+            it["viewed_at"] = now
+            it["viewed_by"] = viewer
+            changed = True
+    if changed:
+        tmp = req_path.with_suffix(f".tmp-{os.getpid()}")
+        tmp.write_text(json.dumps({"version": 1, "requests": items}, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, req_path)
+
+    active = [it for it in items if it.get("status") != "completed"]
+    if not active:
+        if inbox_path.exists():
+            try:
+                inbox_path.unlink()
+            except OSError:
+                pass
+        return False
+
+    local_url = ""
+    if (RUN / "progress-url.txt").is_file():
+        first = (RUN / "progress-url.txt").read_text(encoding="utf-8").splitlines()[:1]
+        if first:
+            local_url = first[0].strip()
+
+    # Intentionally omit viewed_at / viewed_by so read receipts stay one-way (user-only)
+    lines = [
+        "# Pending User Requests",
+        "",
+        "Read and employ these user requests immediately before other backlog work.",
+        "",
+    ]
+    for it in active:
+        mode = it.get("response_mode") or "reply"
+        mode_note = (
+            "Respond back with a concise reply when resolving."
+            if mode == "reply"
+            else "Mark complete only (no reply message required)."
+        )
+        lines.append(f"## Request `{it['id']}`")
+        lines.append(f"- **Mode:** `{mode}` — {mode_note}")
+        lines.append(f"- **Instruction:** {str(it.get('text', '')).strip()}")
+        if local_url:
+            payload = (
+                json.dumps({"response": "<concise reply>", "responder": viewer})
+                if mode == "reply"
+                else json.dumps({"responder": viewer})
+            )
+            lines.append(
+                f"- **Resolve command:** `curl -sS -X POST {local_url}/api/requests/{it['id']}/resolve "
+                f"-H 'Content-Type: application/json' -d '{payload}'`"
+            )
+        lines.append("")
+    inbox_path.write_text("\n".join(lines), encoding="utf-8")
+    log(f"Loaded {len(active)} pending user request(s) for {viewer}")
+    return True
+
+
+def build_wave_prompt(deadline_time, mode: str, has_user_requests: bool = False) -> str:
     """Build the prompt sent to each wave agent (build or cross-provider review)."""
+    req_prefix = (
+        f"PRIORITY: Read {RUN / 'pending-user-requests.md'} immediately, employ every "
+        "queued user request right away, and resolve each request using its listed "
+        "resolve command (replying or marking complete per its mode). "
+        if has_user_requests else ""
+    )
     if mode == "review":
         return (
-            f"You are an independent QA and code reviewer running in {ROOT}. "
+            f"{req_prefix}You are an independent QA and code reviewer running in {ROOT}. "
             f"Read {RUN / 'handoff.md'}, {RUN / 'ledger.md'}, {RUN / 'message-board.md'}, "
             "and recent git commits/diffs. Do NOT trust prior self-reports: run the "
             "verification commands yourself, inspect edge cases and stubbed features, "
@@ -329,7 +410,7 @@ def build_wave_prompt(deadline_time, mode: str) -> str:
             "Do not start any supervisor or loop script."
         )
     return (
-        f"You are an autonomous orchestrator. Work in {ROOT}. "
+        f"{req_prefix}You are an autonomous orchestrator. Work in {ROOT}. "
         f"Read {RUN / 'handoff.md'}, {RUN / 'ledger.md'}, {RUN / 'message-board.md'} "
         f"and the project's AGENTS.md (if present). Lead ONE bounded wave of work; "
         f"finish, verify tests/builds, commit clean changes, and update handoff.md by "
@@ -355,7 +436,8 @@ def wave(name: str, command: list[str], cutoff: float, mode: str, wave_num: int)
     wave_cap = time.time() + WAVE_SECONDS
     initial_end = min(wave_cap, cutoff - 20)
     deadline = dt.datetime.fromtimestamp(initial_end - 60)
-    prompt = build_wave_prompt(deadline, mode)
+    has_user_requests = consume_delayed_requests(f"{name} (W{wave_num})")
+    prompt = build_wave_prompt(deadline, mode, has_user_requests=has_user_requests)
 
     before_git = git_state()
     handoff_path = RUN / "handoff.md"
