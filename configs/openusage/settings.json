@@ -4,7 +4,7 @@
     "warn_threshold": 0.2,
     "crit_threshold": 0.05
   },
-  "theme": "Everforest",
+  "theme": "Gruvbox",
   "data": {
     "time_window": "7d",
     "retention_days": 90
@@ -56,7 +56,7 @@
         "enabled": true
       }
     ],
-    "view": "tabs",
+    "view": "stacked",
     "widget_sections": [
       {
         "id": "top_usage_progress",
@@ -192,61 +192,16 @@
   "accounts": null,
   "auto_detected_accounts": [
     {
-      "id": "claude-code",
-      "provider": "claude_code",
-      "auth": "local",
-      "provider_paths": {
-        "account_config": "/Users/gabi/.claude.json"
-      }
-    },
-    {
       "id": "codex-cli",
       "provider": "codex",
-      "auth": "local"
-    },
-    {
-      "id": "command_code",
-      "provider": "command_code",
-      "auth": "api_key",
-      "api_key_env": "COMMAND_CODE_API_KEY"
-    },
-    {
-      "id": "ollama-local",
-      "provider": "ollama",
       "auth": "local",
-      "api_key_env": "OLLAMA_API_KEY",
-      "binary": "/usr/local/bin/ollama",
-      "base_url": "http://127.0.0.1:11434"
-    },
-    {
-      "id": "copilot",
-      "provider": "copilot",
-      "auth": "cli",
-      "binary": "/opt/homebrew/bin/gh"
-    },
-    {
-      "id": "gemini-cli",
-      "provider": "gemini_cli",
-      "auth": "oauth",
-      "binary": "/opt/homebrew/bin/gemini"
+      "binary": "/home/linuxbrew/.linuxbrew/bin/codex"
     },
     {
       "id": "antigravity",
       "provider": "antigravity",
       "auth": "local",
-      "binary": "/Users/gabi/.local/bin/agy"
-    },
-    {
-      "id": "openclaw",
-      "provider": "openclaw",
-      "auth": "local",
-      "binary": "/opt/homebrew/bin/openclaw"
-    },
-    {
-      "id": "pi",
-      "provider": "pi",
-      "auth": "local",
-      "binary": "/Users/gabi/.bun/bin/pi"
+      "binary": "/home/gabi/.local/bin/agy"
     }
   ],
   "integrations": {

@@ -38,6 +38,10 @@ Every orchestration run gets an isolated scratch directory created by `scripts/i
 
 Ensure `.opencode-orch/` is git-ignored (or excluded from commits) unless the user explicitly asks to commit run artifacts.
 
+The Progress Update Server displays timestamps in U.S. Pacific time (PST/PDT)
+with AM/PM. Events within four hours of now use relative labels; the hard
+cutoff stays a Pacific clock time and its countdown stays a duration.
+
 ## Workflow
 
 ### Step 1: Scope, Check Usage, and Plan

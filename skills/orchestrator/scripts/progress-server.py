@@ -157,6 +157,33 @@ def supervisor_log(run_dir: Path, metrics: list[dict]) -> str:
     return re.sub(r"(?m)^([^\r\n]*;[ \t]+(wave-[\w.-]+\.log))$", annotate, log)
 
 
+LOG_TIMESTAMP = re.compile(
+    r"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?"
+)
+LOG_DEADLINE = re.compile(r"(wave deadline )(\d{2}:\d{2}:\d{2})\b")
+
+
+def normalize_log_times(log: str) -> str:
+    def normalize_line(line: str) -> str:
+        prefix = LOG_TIMESTAMP.match(line)
+        if prefix:
+            try:
+                started = dt.datetime.fromisoformat(prefix[0])
+                line = LOG_DEADLINE.sub(lambda match: log_deadline(started, match), line)
+            except ValueError:
+                pass
+        return LOG_TIMESTAMP.sub(lambda match: timestamp_iso(match[0]) or match[0], line)
+
+    return "\n".join(map(normalize_line, log.split("\n")))
+
+
+def log_deadline(started: dt.datetime, match: re.Match) -> str:
+    target = dt.datetime.combine(started.date(), dt.time.fromisoformat(match[2]), started.tzinfo)
+    if target < started:
+        target += dt.timedelta(days=1)
+    return match[1] + target.isoformat()
+
+
 def pid_alive(pid: int | None) -> bool:
     if not isinstance(pid, int) or pid <= 0:
         return False
@@ -611,8 +638,13 @@ def get_cutoff_info(run_dir: Path) -> dict:
     raw = cutoff_path.read_text(encoding="utf-8").strip()
     try:
         target = dt.datetime.fromisoformat(raw)
-        rem = int((target - dt.datetime.now()).total_seconds())
-        return {"exists": True, "cutoff": target.strftime("%Y-%m-%d %H:%M:%S"), "remaining_seconds": rem}
+        rem = int(target.timestamp() - dt.datetime.now().timestamp())
+        return {
+            "exists": True,
+            "cutoff": target.strftime("%Y-%m-%d %H:%M:%S"),
+            "cutoff_iso": timestamp_iso(raw),
+            "remaining_seconds": rem,
+        }
     except ValueError:
         return {"exists": True, "cutoff": raw, "remaining_seconds": None}
 
@@ -625,6 +657,8 @@ def update_cutoff(run_dir: Path, new_cutoff_iso: str | None = None, delta_minute
         if len(cleaned) == 16:
             cleaned += ":00"
         target = dt.datetime.fromisoformat(cleaned)
+        if target.tzinfo is not None:
+            target = target.astimezone().replace(tzinfo=None)
     elif delta_minutes is not None:
         base = now
         if cutoff_path.exists():
@@ -654,7 +688,14 @@ def build_state_payload(run_dir: Path) -> dict:
         usage_copy = json.loads(json.dumps(USAGE_CACHE))
     usage_copy["updated_at"] = timestamp_iso(usage_copy.get("updated_at"))
     status = read_json_safe(run_dir / "status.json")
+    status["updated_at_iso"] = timestamp_iso(status.get("updated_at"))
     metrics = wave_metrics(run_dir, limit=30, newest_first=True)
+    watchdog = get_watchdog_info(run_dir, status)
+    for key in ("next_restart_at", "last_restart_at"):
+        watchdog[key] = timestamp_iso(watchdog.get(key))
+    watchdog["retry_until"] = {
+        name: timestamp_iso(value) for name, value in watchdog["retry_until"].items()
+    }
     return {
         "now": utc_now_iso(),
         "run_id": run_dir.name,
@@ -664,7 +705,7 @@ def build_state_payload(run_dir: Path) -> dict:
         "rex_forward_cmd": SERVER_META.get("rex_forward_cmd"),
         "cutoff": get_cutoff_info(run_dir),
         "status": status,
-        "watchdog": get_watchdog_info(run_dir, status),
+        "watchdog": watchdog,
         "metrics": metrics,
         "usage": usage_copy,
         "delayed_requests": load_delayed_requests(run_dir),
@@ -674,7 +715,7 @@ def build_state_payload(run_dir: Path) -> dict:
         "ledger": read_text_safe(run_dir / "ledger.md", 16000),
         "handoff": read_text_safe(run_dir / "handoff.md", 16000),
         "message_board": read_text_safe(run_dir / "message-board.md", 16000),
-        "supervisor_log": supervisor_log(run_dir, metrics),
+        "supervisor_log": normalize_log_times(supervisor_log(run_dir, metrics)),
     }
 
 
@@ -1378,7 +1419,7 @@ DASHBOARD_HTML = r"""<!doctype html>
           <button onclick="bumpCutoff(60)">+1h</button>
           <button onclick="bumpCutoff(120)">+2h</button>
         </div>
-        <input type="datetime-local" id="exactCutoff" aria-label="Set exact end time" />
+        <input type="datetime-local" id="exactCutoff" aria-label="Set exact end time in your device time zone" />
         <button class="btn btn-primary" onclick="setExactCutoff()">Set end time</button>
         <button class="btn" id="resumeNowBtn" style="display:none;" onclick="triggerResumeNow()">Hand off now</button>
       </div>
@@ -1445,7 +1486,7 @@ DASHBOARD_HTML = r"""<!doctype html>
           <thead>
             <tr>
               <th>Wave</th>
-              <th>Local time</th>
+              <th>Time (Pacific)</th>
               <th>Provider</th>
               <th>Mode</th>
               <th>Outcome</th>
@@ -1625,14 +1666,6 @@ function fmtDuration(sec) {
 }
 function tierClass(pct) { return pct <= 15 ? 'err' : pct <= 40 ? 'warn' : 'ok'; }
 
-const localTime = new Intl.DateTimeFormat(undefined, {
-  month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit',
-});
-function formatLocalTime(value) {
-  const date = new Date(value || '');
-  return Number.isNaN(date.getTime()) ? '' : localTime.format(date);
-}
-
 // Diegetic Redaction grade for Run Status (capped at Redaction 50 for legibility)
 function healthFontFamily(state, streak, cutoffExpired) {
   if (state === 'complete' || state === 'running_wave') return "'Redaction 0', serif";
@@ -1728,7 +1761,30 @@ function selectLeftTab(key, btn) {
 function renderDocs() {
   if (!LAST_DATA) return;
   document.getElementById('leftDoc').innerHTML = renderMarkdown(LAST_DATA[LEFT_TAB] || '');
-  document.getElementById('logPre').textContent = LAST_DATA.supervisor_log || '(no supervisor.log yet)';
+  document.getElementById('logPre').textContent =
+    formatLogTimes(LAST_DATA.supervisor_log, LAST_DATA.now) || '(no supervisor.log yet)';
+}
+
+const pacificTime = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles', hour12: true,
+  year: 'numeric', month: 'short', day: 'numeric',
+  hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+});
+const relativeTime = new Intl.RelativeTimeFormat('en-US', { numeric: 'always' });
+
+function formatTime(value, now) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  const seconds = (date.getTime() - Date.parse(now)) / 1000;
+  const elapsed = Math.abs(seconds);
+  if (elapsed <= 4 * 3600) {
+    if (elapsed < 5) return 'just now';
+    const [scale, unit] = elapsed >= 3600 ? [3600, 'hour']
+      : elapsed >= 60 ? [60, 'minute'] : [1, 'second'];
+    return relativeTime.format(Math.sign(seconds) * Math.floor(elapsed / scale), unit);
+  }
+  return pacificTime.format(date);
 }
 
 function renderRequests(items, runState) {
@@ -1763,10 +1819,10 @@ function renderRequests(items, runState) {
 
     let receiptPill = '';
     if (it.status === 'completed') {
-      const doneAt = formatLocalTime(it.completed_at);
+      const doneAt = formatTime(it.completed_at);
       receiptPill = `<span class="pill ok"><span class="pip"></span>Completed${it.completed_by ? ' · ' + esc(it.completed_by) : ''}${doneAt ? ' · ' + esc(doneAt) : ''}</span>`;
     } else if (it.viewed_at) {
-      const readAt = formatLocalTime(it.viewed_at);
+      const readAt = formatTime(it.viewed_at);
       receiptPill = `<span class="pill warn"><span class="pip"></span>Read${it.viewed_by ? ' by ' + esc(it.viewed_by) : ''}${readAt ? ' · ' + esc(readAt) : ''}</span>`;
     } else {
       receiptPill = `<span class="pill">Unread</span>`;
@@ -1788,7 +1844,7 @@ function renderRequests(items, runState) {
       <div class="req-item" data-req-id="${esc(it.id)}">
         <div class="req-top">
           <div class="req-tags">${modePill}${receiptPill}</div>
-          <span class="meta-caption">${esc(formatLocalTime(it.created_at))}</span>
+          <span class="meta-caption">${esc(formatTime(it.created_at))}</span>
         </div>
         <div class="req-body">${esc(it.text)}</div>
         ${replyBlock}
@@ -1875,14 +1931,32 @@ async function submitRequest(ev) {
   }
 }
 
-function renderWaves(waves) {
+function resetLabel(value, now) {
+  const time = formatTime(value, now);
+  return time ? 'Reset: ' + time : '';
+}
+
+function formatLogTimes(log, now) {
+  if (!log) return '';
+  return log.replace(/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?/g,
+    (stamp, offset, source) => {
+      const linePrefix = source.slice(source.lastIndexOf('\n', offset - 1) + 1, offset);
+      const reference = /(?:hard cutoff|cutoff updated via progress server ->)\s*$/i.test(linePrefix)
+        ? undefined : now;
+      return formatTime(stamp.replace(' ', 'T'), reference) || stamp;
+    });
+}
+
+function renderWaves(waves, now) {
   document.getElementById('waveCount').textContent = waves.length + ' recorded';
   const table = document.getElementById('wavesBody');
   const list = document.getElementById('wavesList');
   const rows = [], cards = [];
   for (const w of waves) {
-    const timestamp = formatLocalTime(w.ts_iso);
-    const time = timestamp ? `<time datetime="${esc(w.ts_iso)}">${esc(timestamp)}</time>` : 'Unknown';
+    const timestamp = formatTime(w.ts_iso, now);
+    const title = esc(formatTime(w.ts_iso));
+    const time = timestamp
+      ? `<time datetime="${esc(w.ts_iso)}" title="${title}">${esc(timestamp)}</time>` : 'Unknown';
     const outcome = `<span class="pill ${w.success ? 'ok' : 'err'}">${w.success ? 'OK' : 'Failed'}</span>`;
     const progress = w.progress ? 'Yes' : 'No';
     const duration = w.duration_s == null ? 'n/a' : `${esc(w.duration_s)}s`;
@@ -1913,7 +1987,8 @@ async function fetchState() {
 
   document.getElementById('title').textContent = d.run_id;
   document.getElementById('subtitle').textContent = d.run_dir;
-  document.getElementById('syncStamp').textContent = 'Synced ' + formatLocalTime(d.now);
+  document.getElementById('syncStamp').textContent = 'Synced ' + formatTime(d.now, d.now);
+  document.getElementById('syncStamp').title = formatTime(d.now);
 
   const tsLink = document.getElementById('tsLink');
   if (d.tailscale_url) {
@@ -1940,10 +2015,13 @@ async function fetchState() {
     cdEl.className = 'countdown-val';
   }
 
+  const nextPollAt = Date.parse(d.status.updated_at_iso) + d.status.sleep_s * 1000;
+  const nextPoll = d.status.sleep_s && Number.isFinite(nextPollAt)
+    ? formatTime(nextPollAt, d.now) : 'On schedule';
   const strip = [
-    ['Hard cutoff', c.exists ? c.cutoff : 'Not set'],
+    ['Hard cutoff', c.exists ? (formatTime(c.cutoff_iso) || c.cutoff) : 'Not set'],
     ['Active provider', d.status.provider ? `${d.status.provider} (${d.status.mode || 'build'})` : 'Idle'],
-    ['Next quota poll', d.status.sleep_s ? 'in ' + fmtDuration(d.status.sleep_s) : 'On schedule'],
+    ['Next quota poll', nextPoll],
     ['No-progress streak', String(d.status.no_progress_streak ?? 0)],
     ['Current commit', d.status.head || 'n/a'],
   ];
@@ -1954,14 +2032,16 @@ async function fetchState() {
   document.getElementById('resumeNowBtn').style.display = (st === 'waiting_for_sol_80' && !d.resume_now) ? 'inline-flex' : 'none';
 
   document.getElementById('usageMeta').textContent =
-    d.usage.updated_at ? 'Updated ' + formatLocalTime(d.usage.updated_at) : 'Polling';
+    d.usage.updated_at ? 'Updated ' + formatTime(d.usage.updated_at, d.now) : 'Polling';
+  document.getElementById('usageMeta').title = formatTime(d.usage.updated_at);
   let uHtml = '';
   const agy = d.usage.antigravity || {};
   if (agy.status === 'ok' && Array.isArray(agy.groups)) {
     for (const g of agy.groups) {
       for (const b of (g.buckets || [])) {
         const pct = (b.remaining_fraction ?? 0) * 100;
-        uHtml += renderMeter(`Antigravity ${g.name || 'pool'} (${b.window || b.label || 'bucket'})`, pct, b.reset_time ? 'resets ' + b.reset_time : '');
+        uHtml += renderMeter(`Antigravity ${g.name || 'pool'} (${b.window || b.label || 'bucket'})`,
+          pct, resetLabel(b.reset_time, d.now));
       }
     }
   } else {
@@ -1972,10 +2052,10 @@ async function fetchState() {
     for (const p of cb.providers) {
       if (agy.status === 'ok' && String(p.provider || '').toLowerCase() === 'antigravity') continue;
       if (p.primary && p.primary.remaining !== undefined) {
-        uHtml += renderMeter(`${p.provider} 5h window`, p.primary.remaining, p.primary.resets_at ? 'resets ' + p.primary.resets_at : '');
+        uHtml += renderMeter(`${p.provider} 5h window`, p.primary.remaining, resetLabel(p.primary.resets_at, d.now));
       }
       if (p.secondary && p.secondary.remaining !== undefined) {
-        uHtml += renderMeter(`${p.provider} 7d window`, p.secondary.remaining, p.secondary.resets_at ? 'resets ' + p.secondary.resets_at : '');
+        uHtml += renderMeter(`${p.provider} 7d window`, p.secondary.remaining, resetLabel(p.secondary.resets_at, d.now));
       }
     }
   } else {
@@ -1986,11 +2066,13 @@ async function fetchState() {
   renderRequests(d.delayed_requests || [], st);
 
   const wd = d.watchdog || {};
+  const nextRestart = formatTime(wd.next_restart_at, d.now);
+  const lastRestart = formatTime(wd.last_restart_at, d.now);
   let wdLabel = 'Backup watchdog inactive';
   let wdClass = 'warn';
   if (wd.armed) {
     wdLabel = wd.state === 'restarting'
-      ? 'Restarting at ' + (wd.next_restart_at || 'soon')
+      ? 'Restarting at ' + (nextRestart || 'soon')
       : 'Armed · auto-restarts run.py before cutoff';
     wdClass = wd.state === 'restarting' ? 'warn' : 'ok';
   } else if (wd.state === 'stopped_complete' || wd.state === 'stopped_cutoff') {
@@ -2005,7 +2087,7 @@ async function fetchState() {
     ['Watchdog', wd.armed ? 'Armed' : (wd.state || 'Inactive'), wdClass],
     ['Supervisor', wd.supervisor_alive ? 'Running' : 'Stopped', wd.supervisor_alive ? 'ok' : 'warn'],
     ['Auto-restarts', String(wd.restarts ?? 0), (wd.restarts ?? 0) > 0 ? 'warn' : 'ok'],
-    ['Next recovery', wd.next_restart_at || (wd.last_restart_at ? 'Last: ' + wd.last_restart_at : 'Standby'), ''],
+    ['Next recovery', nextRestart || (lastRestart ? 'Last: ' + lastRestart : 'Standby'), ''],
   ];
   document.getElementById('watchdogGrid').innerHTML = wdItems.map(([k, v, cls]) => `
     <div><div class="kv-k">${esc(k)}</div><div class="kv-v ${cls}">${esc(v)}</div></div>
@@ -2017,12 +2099,13 @@ async function fetchState() {
   if (backoffKeys.length) {
     backoffBox.style.display = 'block';
     backoffBox.innerHTML = 'Model backoffs: ' +
-      backoffKeys.map(k => `<strong>${esc(k)}</strong> retries at ${esc(backoffs[k])}`).join(' · ');
+      backoffKeys.map(k => `<strong>${esc(k)}</strong>: ${esc(formatTime(backoffs[k], d.now) || 'Unknown')}`).join(' · ');
   } else {
     backoffBox.style.display = 'none';
   }
 
-  renderWaves(d.metrics || []);
+  renderWaves(d.metrics || [], d.now);
+
   renderDocs();
 }
 
@@ -2033,19 +2116,20 @@ async function bumpCutoff(mins) {
     body: JSON.stringify({ delta_minutes: mins }),
   });
   const d = await res.json();
-  toast(d.cutoff ? 'Updated cutoff to ' + d.cutoff : (d.error || 'Failed'));
+  toast(d.cutoff_iso ? 'Updated cutoff to ' + formatTime(d.cutoff_iso) : (d.error || 'Failed'));
   fetchState();
 }
 async function setExactCutoff() {
   const val = document.getElementById('exactCutoff').value;
-  if (!val) return;
+  const cutoff = new Date(val);
+  if (!Number.isFinite(cutoff.getTime())) return;
   const res = await fetch('/api/cutoff', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ cutoff: val }),
+    body: JSON.stringify({ cutoff: cutoff.toISOString() }),
   });
   const d = await res.json();
-  toast(d.cutoff ? 'Cutoff set to ' + d.cutoff : (d.error || 'Failed'));
+  toast(d.cutoff_iso ? 'Cutoff set to ' + formatTime(d.cutoff_iso) : (d.error || 'Failed'));
   fetchState();
 }
 async function triggerResumeNow() {
