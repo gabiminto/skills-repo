@@ -34,10 +34,10 @@ Use this reference when deciding which library fits a specific UI job or when ru
 | Role | Fonts | Package / Source | Styling & Guardrails |
 | :--- | :--- | :--- | :--- |
 | General Headers & Heroes | **Funnel Display** | Bundled in `fonts/funnel-display/` | Default primary display face; tighten tracking to `-0.07em` (`-0.08em` to `-0.06em`) |
-| Dynamic Editorial Display | **Redaction (0, 10, 20, 35, 50, 70, 100)** | Bundled in `fonts/redaction/` | Favor `Redaction 50` and degraded grades; must dynamically shift at least one step clearer and one step more degraded in response to a semantically matching rise/fall in content state (never via a dedicated font-grade control) |
+| Dynamic Editorial Display | **Redaction (0, 10, 20, 35, 50, 70, 100)** | Bundled in `fonts/redaction/` | Favor `Redaction 35`–`50` for legible texture; avoid `70`/`100` unless intentional unreadability is necessary; must dynamically shift at least one step clearer and one step more degraded from a semantically matching content state (never a direct font control) |
 | Display Serif Alternative | **Bagnard** | Bundled in `fonts/bagnard/` (`sebsan/Bagnard`) | Sculptural carved display serif |
-| Pixel / Technical Mono | **Departure Mono**, **Geist Pixel**, **Geist Mono** | Homebrew `font-departure-mono`, `font-geist-pixel`, `font-geist-mono`; npm `geist` | Telemetry, callouts, schematics, tables, specs |
-| Background Texture Only | **Borges** | Bundled in `fonts/borges/` (`collletttivo/borges`) | Lock `letter-spacing: -0.08em` so glyphs connect; never readable copy |
+| Pixel / Technical Mono | **Departure Mono**, **Geist Pixel**, **Geist Mono** | Bundled in `fonts/{departure-mono,geist-pixel,geist-mono}/` | Telemetry, callouts, schematics, tables, specs |
+| Optional Page Decoration | **Borges** | Bundled in `fonts/borges/` (`collletttivo/borges`) | Optional; lock `-0.08em`; never inline with or behind readable text — isolated page/background decoration only |
 | Sparing Accent Only | **Ribes** | Bundled in `fonts/ribes/` (SIL OFL) | Sparing display accents/tags only; never default body text |
 | Normal Body & Subtext | **Inter**, **Poppins**, **Buenard** | Homebrew `font-inter`, `font-poppins`, `font-buenard`; Google Fonts | Clean readable prose; use **Buenard** when serif body is needed |
 

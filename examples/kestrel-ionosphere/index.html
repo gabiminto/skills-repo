@@ -958,8 +958,6 @@
 
     <!-- SECTION 1: INTERACTIVE SHORTWAVE RECEIVER & LIVE SIGNAL DECODER -->
     <section class="section" id="receiver">
-      <div class="borges-band" aria-hidden="true">0110100101001110010101100100101101010100110101001010110100101101001</div>
-
       <div style="position:relative;z-index:2;">
         <div class="sec-eyebrow"><span class="reg-mark">×</span> 01 · LIVE SHORTWAVE RECEIVER</div>
         <h2 class="sec-title">Lock the carrier to resolve the intercept.</h2>
@@ -1229,15 +1227,14 @@
       },
     };
 
-    // 7-grade Redaction ladder mapped purely from live Signal-to-Noise Ratio (SNR)
+    // Readable Redaction ladder (0..50 for normal operation; 70 only on severe blackout)
     const REDACTION_GRADES = [
-      { minSnr: 24, family: "'Redaction 0', serif",   label: 'CLEAN LOCK · ZERO PARITY LOSS' },
-      { minSnr: 19, family: "'Redaction 10', serif",  label: 'SOLID LOCK · NOMINAL COPY' },
-      { minSnr: 15, family: "'Redaction 20', serif",  label: 'STABLE LOCK · LIGHT QSB FADE' },
-      { minSnr: 12, family: "'Redaction 35', serif",  label: 'LOCKED · MODERATE STATIC' },
-      { minSnr: 8,  family: "'Redaction 50', serif",  label: 'PARTIAL LOCK · MARGINAL COPY' },
-      { minSnr: 4,  family: "'Redaction 70', serif",  label: 'WEAK CARRIER · HEAVY ATTENUATION' },
-      { minSnr: -99, family: "'Redaction 100', serif", label: 'NO CARRIER · NOISE FLOOR DOMINANT' },
+      { minSnr: 23, family: "'Redaction 0', serif",  label: 'CLEAN LOCK · ZERO PARITY LOSS' },
+      { minSnr: 18, family: "'Redaction 10', serif", label: 'SOLID LOCK · NOMINAL COPY' },
+      { minSnr: 14, family: "'Redaction 20', serif", label: 'STABLE LOCK · LIGHT QSB FADE' },
+      { minSnr: 10, family: "'Redaction 35', serif", label: 'LOCKED · MODERATE STATIC' },
+      { minSnr: 1,  family: "'Redaction 50', serif", label: 'PARTIAL LOCK · MARGINAL COPY' },
+      { minSnr: -99, family: "'Redaction 70', serif", label: 'CARRIER BLACKOUT · SOLAR ATTENUATION' },
     ];
 
     let activeKey = 'reykjavik';
@@ -1264,8 +1261,8 @@
         ts: '01:48:33Z',
         callsign: 'JWX-2',
         freq: '14.230 MHz',
-        snr: '+5.1 dB',
-        family: "'Redaction 70', serif",
+        snr: '+7.4 dB',
+        family: "'Redaction 50', serif",
         headline: 'KP-5 GEOMAGNETIC SUBSTORM ENTERING NY-ALESUND MAGNETOMETER SECTOR',
       },
     ];
