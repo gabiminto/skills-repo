@@ -1732,9 +1732,9 @@ function drawBgDither() {
   const dotG = Math.round(paper[1] + (ink[1] - paper[1]) * 0.15);
   const dotB = Math.round(paper[2] + (ink[2] - paper[2]) * 0.15);
 
-  // Compact bottom-corner metaball reach in 2px cells (stays small and organic, never square/circular)
-  const rx = Math.min(w * 0.16, 105);
-  const ry = Math.min(h * 0.19, 95);
+  // Generous bounding box so the smaller drifting metaball lobes hit 0 well inside (zero square clipping)
+  const rx = Math.min(w * 0.22, 145);
+  const ry = Math.min(h * 0.24, 135);
   const p = DITHER_PHASE;
   const halfW = w * 0.5;
 
@@ -1754,18 +1754,20 @@ function drawBgDither() {
       const dx = Math.min(x, w - 1 - x);
       if (dx < rx) {
         const ph = x < halfW ? p * 0.85 : p * 0.85 + 1.8;
-        // 3 overlapping drifting Gaussian lobes form an organic pooling blob
-        const x1 = (dx - rx * (0.06 + 0.04 * Math.sin(ph))) / (rx * 0.48);
-        const y1 = (dy - ry * (0.05 + 0.04 * Math.cos(ph * 0.8))) / (ry * 0.44);
-        const x2 = (dx - rx * (0.34 + 0.07 * Math.cos(ph * 0.7))) / (rx * 0.38);
-        const y2 = (dy - ry * (0.03 + 0.05 * Math.sin(ph * 1.1))) / (ry * 0.27);
-        const x3 = (dx - rx * (0.04 + 0.05 * Math.sin(ph * 1.2))) / (rx * 0.27);
-        const y3 = (dy - ry * (0.32 + 0.07 * Math.sin(ph * 0.65))) / (ry * 0.36);
-        const field = Math.exp(-(x1 * x1 + y1 * y1) * 1.9) * 0.85
-                    + Math.exp(-(x2 * x2 + y2 * y2) * 2.2) * 0.52
-                    + Math.exp(-(x3 * x3 + y3 * y3) * 2.2) * 0.48;
-        const tone = Math.min(0.28, field * 0.23);
-        if (tone > by[x & 3]) {
+        // 3 compact drifting Gaussian lobes form an organic pooling blob
+        const x1 = (dx - rx * (0.04 + 0.03 * Math.sin(ph))) / (rx * 0.34);
+        const y1 = (dy - ry * (0.04 + 0.03 * Math.cos(ph * 0.8))) / (ry * 0.32);
+        const x2 = (dx - rx * (0.24 + 0.06 * Math.cos(ph * 0.7))) / (rx * 0.28);
+        const y2 = (dy - ry * (0.03 + 0.04 * Math.sin(ph * 1.1))) / (ry * 0.20);
+        const x3 = (dx - rx * (0.03 + 0.04 * Math.sin(ph * 1.2))) / (rx * 0.20);
+        const y3 = (dy - ry * (0.22 + 0.06 * Math.sin(ph * 0.65))) / (ry * 0.26);
+        const field = Math.exp(-(x1 * x1 + y1 * y1) * 2.1) * 0.85
+                    + Math.exp(-(x2 * x2 + y2 * y2) * 2.4) * 0.55
+                    + Math.exp(-(x3 * x3 + y3 * y3) * 2.4) * 0.50;
+        // Cutoff floor ensures blob hits literal 0 well before rx/ry; +0.03125 avoids BAYER4[0][0]===0 grid
+        const blob = Math.max(0, field - 0.18);
+        const tone = Math.min(0.32, blob * 0.34);
+        if (tone > by[x & 3] + 0.03125) {
           data[idx] = dotR; data[idx + 1] = dotG; data[idx + 2] = dotB; data[idx + 3] = 255;
           continue;
         }
@@ -1837,10 +1839,17 @@ function renderDocs() {
     formatLogTimes(LAST_DATA.supervisor_log, LAST_DATA.now) || '(no supervisor.log yet)';
 }
 
-const pacificTime = new Intl.DateTimeFormat('en-US', {
+const pacificDayKey = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+const pacificTimeOnly = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/Los_Angeles', hour12: true,
-  year: 'numeric', month: 'short', day: 'numeric',
-  hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  hour: 'numeric', minute: '2-digit',
+});
+const pacificDateTime = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles', hour12: true,
+  month: 'short', day: 'numeric',
+  hour: 'numeric', minute: '2-digit',
 });
 const relativeTime = new Intl.RelativeTimeFormat('en-US', { numeric: 'always' });
 
@@ -1848,15 +1857,22 @@ function formatTime(value, now) {
   if (!value) return '';
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '';
-  const seconds = (date.getTime() - Date.parse(now)) / 1000;
-  const elapsed = Math.abs(seconds);
-  if (elapsed <= 4 * 3600) {
-    if (elapsed < 5) return 'just now';
-    const [scale, unit] = elapsed >= 3600 ? [3600, 'hour']
-      : elapsed >= 60 ? [60, 'minute'] : [1, 'second'];
-    return relativeTime.format(Math.sign(seconds) * Math.floor(elapsed / scale), unit);
+  const nowMs = now ? Date.parse(now) : NaN;
+  if (Number.isFinite(nowMs)) {
+    const seconds = (date.getTime() - nowMs) / 1000;
+    const elapsed = Math.abs(seconds);
+    if (elapsed <= 4 * 3600) {
+      if (elapsed < 5) return 'just now';
+      const [scale, unit] = elapsed >= 3600 ? [3600, 'hour']
+        : elapsed >= 60 ? [60, 'minute'] : [1, 'second'];
+      return relativeTime.format(Math.sign(seconds) * Math.floor(elapsed / scale), unit);
+    }
   }
-  return pacificTime.format(date);
+  const refDate = Number.isFinite(nowMs) ? new Date(nowMs) : new Date();
+  if (pacificDayKey.format(date) === pacificDayKey.format(refDate)) {
+    return pacificTimeOnly.format(date);
+  }
+  return pacificDateTime.format(date);
 }
 
 function renderRequests(items, runState) {
@@ -2004,8 +2020,7 @@ async function submitRequest(ev) {
 }
 
 function resetLabel(value, now) {
-  const time = formatTime(value, now);
-  return time ? 'Reset: ' + time : '';
+  return formatTime(value, now);
 }
 
 function formatLogTimes(log, now) {
