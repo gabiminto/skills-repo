@@ -1666,9 +1666,9 @@ function drawBgDither() {
   const dotG = Math.round(paper[1] + (ink[1] - paper[1]) * 0.14);
   const dotB = Math.round(paper[2] + (ink[2] - paper[2]) * 0.14);
 
-  // Compact corner radius in 2px cells — stays tucked in the 4 corners, clear of main content
-  const r = Math.min(w * 0.18, h * 0.24, 110);
-  const invR = r > 0 ? 1.0 / r : 0;
+  // Concave corner fillet radius in 2px cells — hugs edges and melts into the 4 corners
+  const r = Math.min(w * 0.24, h * 0.28, 150);
+  const invSpan = r > 0 ? 1.0 / (r * (Math.SQRT2 - 1.0)) : 0;
 
   for (let y = 0; y < h; y++) {
     const dy = Math.min(y, h - 1 - y);
@@ -1685,10 +1685,11 @@ function drawBgDither() {
       const idx = rowOff + x * 4;
       const dx = Math.min(x, w - 1 - x);
       if (dx < r) {
-        const dist = Math.hypot(dx, dy) * invR;
-        if (dist < 1.0) {
-          const f = 1.0 - dist;
-          const tone = f * f * f * 0.28;
+        // Distance from inner fillet center (r, r): > r is the concave corner spandrel
+        const d = Math.hypot(r - dx, r - dy);
+        if (d > r) {
+          const f = Math.min(1.0, (d - r) * invSpan);
+          const tone = f * f * 0.30;
           if (tone > by[x & 3]) {
             data[idx] = dotR; data[idx + 1] = dotG; data[idx + 2] = dotB; data[idx + 3] = 255;
             continue;
