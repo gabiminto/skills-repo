@@ -724,12 +724,11 @@ DASHBOARD_HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<meta name="theme-color" content="#efeae0" media="(prefers-color-scheme: light)" />
-<meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#f2ede4" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#101214" media="(prefers-color-scheme: dark)" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <title>Orchestrator Progress</title>
 <style>
-  /* Bundled SIL OFL fonts served locally by progress-server.py */
   @font-face { font-family: 'Funnel Display'; src: url('/fonts/funnel-display/FunnelDisplay[wght].ttf') format('truetype'); font-weight: 300 800; font-display: swap; }
   @font-face { font-family: 'Redaction 0'; src: url('/fonts/redaction/Redaction-Regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
   @font-face { font-family: 'Redaction 10'; src: url('/fonts/redaction/Redaction10-Regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
@@ -737,63 +736,87 @@ DASHBOARD_HTML = r"""<!doctype html>
   @font-face { font-family: 'Redaction 35'; src: url('/fonts/redaction/Redaction35-Regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
   @font-face { font-family: 'Redaction 50'; src: url('/fonts/redaction/Redaction50-Regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
   @font-face { font-family: 'Departure Mono'; src: url('/fonts/departure-mono/DepartureMono-Regular.woff2') format('woff2'), url('/fonts/departure-mono/DepartureMono-Regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
-  @font-face { font-family: 'Geist Pixel'; src: url('/fonts/geist-pixel/GeistPixel-Square.otf') format('opentype'); font-weight: 400; font-display: swap; }
   @font-face { font-family: 'Geist Mono'; src: url('/fonts/geist-mono/GeistMono[wght].ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
   @font-face { font-family: 'Inter'; src: url('/fonts/inter/Inter[opsz,wght].ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
 
   :root {
     color-scheme: light dark;
-    /* Paper two-tone matte light ground */
-    --bg: #efeae0;
-    --bg-elev: #e7e1d4;
+    /* Calm tonal two-tone light surface (Paper) — no harsh borders */
+    --bg: #f2ede4;
+    --surface: rgba(250, 247, 240, 0.90);
+    --surface-sub: rgba(235, 229, 217, 0.88);
+    --dither-ink: #16181a;
+    --dither-paper: #f2ede4;
+    --seam: rgba(22, 24, 26, 0.08);
     --ink: #16181a;
-    --muted: rgba(22, 24, 26, 0.58);
-    --hairline: rgba(22, 24, 26, 0.22);
-    --hairline-soft: rgba(22, 24, 26, 0.11);
+    --muted: rgba(22, 24, 26, 0.54);
     --accent: #c93b1d;
+    --accent-soft: rgba(201, 59, 29, 0.10);
     --ok: #1d6f4e;
+    --ok-soft: rgba(29, 111, 78, 0.11);
     --warn: #a65b00;
+    --warn-soft: rgba(166, 91, 0, 0.11);
     --err: #b42318;
+    --err-soft: rgba(180, 35, 24, 0.11);
+    --dither-light: #16181a;
+    --dither-mid: #8b8579;
+    --dither-dark: #faf7f0;
 
     --font-display: 'Funnel Display', -apple-system, sans-serif;
     --display-track: -0.07em;
     --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-pixel: 'Departure Mono', 'Geist Pixel', 'Geist Mono', monospace;
-    --font-mono: 'Geist Mono', 'Departure Mono', ui-monospace, monospace;
+    --font-pixel: 'Departure Mono', 'Geist Mono', monospace;
+    --font-mono: 'Geist Mono', ui-monospace, monospace;
   }
 
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg: #111315;
-      --bg-elev: #16191c;
+      --bg: #101214;
+      --surface: rgba(23, 26, 30, 0.88);
+      --surface-sub: rgba(32, 36, 42, 0.88);
+      --dither-ink: #ece7dc;
+      --dither-paper: #101214;
+      --seam: rgba(236, 231, 220, 0.08);
       --ink: #ece7dc;
-      --muted: rgba(236, 231, 220, 0.56);
-      --hairline: rgba(236, 231, 220, 0.22);
-      --hairline-soft: rgba(236, 231, 220, 0.11);
+      --muted: rgba(236, 231, 220, 0.54);
       --accent: #e86a2c;
+      --accent-soft: rgba(232, 106, 44, 0.14);
       --ok: #5ec99a;
+      --ok-soft: rgba(94, 201, 154, 0.13);
       --warn: #e9b44c;
+      --warn-soft: rgba(233, 180, 76, 0.14);
       --err: #ee6c62;
+      --err-soft: rgba(238, 108, 98, 0.14);
+      --dither-light: #ece7dc;
+      --dither-mid: #5b6169;
+      --dither-dark: #171a1e;
     }
   }
 
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #111315;
-    --bg-elev: #16191c;
+    --bg: #101214;
+    --surface: rgba(23, 26, 30, 0.88);
+    --surface-sub: rgba(32, 36, 42, 0.88);
+    --dither-ink: #ece7dc;
+    --dither-paper: #101214;
+    --seam: rgba(236, 231, 220, 0.08);
     --ink: #ece7dc;
-    --muted: rgba(236, 231, 220, 0.56);
-    --hairline: rgba(236, 231, 220, 0.22);
-    --hairline-soft: rgba(236, 231, 220, 0.11);
+    --muted: rgba(236, 231, 220, 0.54);
     --accent: #e86a2c;
+    --accent-soft: rgba(232, 106, 44, 0.14);
     --ok: #5ec99a;
+    --ok-soft: rgba(94, 201, 154, 0.13);
     --warn: #e9b44c;
+    --warn-soft: rgba(233, 180, 76, 0.14);
     --err: #ee6c62;
+    --err-soft: rgba(238, 108, 98, 0.14);
+    --dither-light: #ece7dc;
+    --dither-mid: #5b6169;
+    --dither-dark: #171a1e;
   }
 
-  :root[data-theme="light"] {
-    color-scheme: light;
-  }
+  :root[data-theme="light"] { color-scheme: light; }
 
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; min-height: 100%; -webkit-text-size-adjust: 100%; overflow-x: clip; }
@@ -810,58 +833,59 @@ DASHBOARD_HTML = r"""<!doctype html>
     transition: background-color 180ms ease, color 180ms ease;
   }
 
-  /* Subtle analog film grain (3.5% opacity, pointer-events-none) */
   .grain {
     position: fixed;
     inset: 0;
     pointer-events: none;
     z-index: 60;
-    opacity: 0.035;
+    opacity: 0.032;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
+  #bgDither {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: 0;
+    pointer-events: none;
+    image-rendering: pixelated;
+  }
+
   .wrap {
-    max-width: 1360px;
+    position: relative;
+    z-index: 1;
+    max-width: 1240px;
     margin: 0 auto;
-    padding: 0 max(26px, env(safe-area-inset-right)) max(56px, env(safe-area-inset-bottom)) max(26px, env(safe-area-inset-left));
+    padding: 0 max(24px, env(safe-area-inset-right)) max(64px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
   }
 
   .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
   .pixel { font-family: var(--font-pixel); font-variant-numeric: tabular-nums; }
   .muted { color: var(--muted); }
 
-  /* Sticky Two-Tone Header */
+  /* Clean Header */
   .topbar {
     position: sticky;
     top: 0;
     z-index: 30;
-    background: var(--bg);
-    border-bottom: 1px solid var(--hairline);
-    padding: 16px 0;
-    margin-bottom: 24px;
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    padding: 18px 0 16px;
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 14px;
+    gap: 16px;
   }
-  .brand-col {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .brand-row {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 12px;
-  }
+  .brand-col { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .brand-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
   h1 {
     margin: 0;
     font-family: var(--font-display);
     font-weight: 600;
-    font-size: clamp(1.55rem, 2.5vw, 2.1rem);
+    font-size: clamp(1.5rem, 2.4vw, 2rem);
     letter-spacing: var(--display-track);
     line-height: 1.05;
   }
@@ -876,21 +900,17 @@ DASHBOARD_HTML = r"""<!doctype html>
     font-size: 11px;
     color: var(--accent);
     text-decoration: none;
-    border-bottom: 1px solid var(--hairline);
   }
-  .ext-link:hover { border-color: var(--accent); }
+  .ext-link:hover { text-decoration: underline; }
 
-  .nav-controls {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px;
-  }
+  .nav-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 
+  /* Modern Tonal Segmented ToggleGroup (no harsh borders) */
   .seg {
     display: inline-flex;
-    border: 1px solid var(--hairline);
-    padding: 2px;
+    background: var(--surface-sub);
+    border-radius: 10px;
+    padding: 3px;
     gap: 2px;
   }
   .seg button {
@@ -898,74 +918,103 @@ DASHBOARD_HTML = r"""<!doctype html>
     border: none;
     background: transparent;
     color: var(--muted);
-    font-family: var(--font-pixel);
-    font-size: 11px;
-    padding: 6px 10px;
+    font-family: var(--font-body);
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: 7px;
     cursor: pointer;
     min-height: 32px;
-    transition: background-color 140ms ease, color 140ms ease;
+    transition: background-color 150ms ease, color 150ms ease;
   }
   .seg button:hover { color: var(--ink); }
   .seg button.active {
-    background: var(--ink);
-    color: var(--bg);
+    background: var(--surface);
+    color: var(--ink);
   }
 
   .btn {
     appearance: none;
-    border: 1px solid var(--hairline);
-    background: transparent;
+    border: none;
+    background: var(--surface-sub);
     color: var(--ink);
-    font-family: var(--font-pixel);
-    font-size: 11px;
-    padding: 8px 13px;
+    font-family: var(--font-body);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 8px 14px;
+    border-radius: 9px;
     cursor: pointer;
-    min-height: 36px;
+    min-height: 38px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+    transition: opacity 150ms ease, background-color 150ms ease;
   }
-  .btn:hover { border-color: var(--ink); }
-  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-  .btn-solid {
+  .btn:hover { opacity: 0.86; }
+  .btn-primary {
+    position: relative;
+    overflow: hidden;
     background: var(--ink);
-    border-color: var(--ink);
     color: var(--bg);
   }
-  .btn-solid:hover { opacity: 0.88; }
-  .btn-accent {
-    border-color: var(--accent);
-    color: var(--accent);
+  .btn-primary::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.14;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect x='0' y='0' width='1' height='1' fill='%23888'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%23888'/%3E%3C/svg%3E");
+    transition: opacity 160ms ease;
   }
-  .btn-accent:hover {
-    background: var(--accent);
-    color: var(--bg);
+  .btn-primary:hover::after {
+    opacity: 0.34;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect x='0' y='0' width='2' height='1' fill='%23888'/%3E%3Crect x='2' y='2' width='2' height='1' fill='%23888'/%3E%3Crect x='1' y='3' width='1' height='1' fill='%23888'/%3E%3C/svg%3E");
+  }
+  .btn-danger {
+    background: var(--err-soft);
+    color: var(--err);
   }
   .btn-sm {
     min-height: 30px;
-    padding: 4px 9px;
-    font-size: 10.5px;
+    padding: 5px 10px;
+    font-size: 12px;
+    border-radius: 7px;
   }
+
+  /* Soft Tonal Pills (no bordered rectangles, no rainbow clutter) */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--surface-sub);
+    color: var(--muted);
+    font-family: var(--font-pixel);
+    font-size: 10.5px;
+    letter-spacing: 0.03em;
+  }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn); }
+  .pill.err { background: var(--err-soft); color: var(--err); }
+  .pill.accent { background: var(--accent-soft); color: var(--accent); }
 
   .pip {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--accent);
+    background: currentColor;
     display: inline-block;
     flex-shrink: 0;
   }
-  .pip.ok { background: var(--ok); }
-  .pip.warn { background: var(--warn); }
-  .pip.err { background: var(--err); }
 
-  /* Hairline Schematic Grid (no puffy rounded SaaS cards) */
+  /* Spacious 8px-grid Layout — Tonal Surfaces Without Heavy Borders */
   .grid {
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 24px;
+    gap: 20px;
+    margin-top: 8px;
   }
   .span-7 { grid-column: span 7; }
   .span-5 { grid-column: span 5; }
@@ -975,40 +1024,18 @@ DASHBOARD_HTML = r"""<!doctype html>
     .span-7, .span-5, .span-6 { grid-column: span 12; }
   }
 
-  .panel {
-    border: 1px solid var(--hairline);
-    background: var(--bg-elev);
-    padding: 20px 22px;
+  .card {
+    background: var(--surface);
+    border-radius: 16px;
+    padding: 22px 24px;
   }
-  .panel-head {
+  .card-head {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     flex-wrap: wrap;
     gap: 10px;
-    padding-bottom: 12px;
-    margin-bottom: 16px;
-    border-bottom: 1px solid var(--hairline-soft);
-  }
-  .eyebrow {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    font-family: var(--font-pixel);
-    font-size: 10.5px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: var(--muted);
-    margin-bottom: 4px;
-  }
-  .reg {
-    display: inline-grid;
-    place-items: center;
-    width: 14px;
-    height: 14px;
-    border: 1px solid var(--hairline);
-    font-size: 9px;
-    color: var(--ink);
+    margin-bottom: 18px;
   }
   h2 {
     margin: 0;
@@ -1018,21 +1045,39 @@ DASHBOARD_HTML = r"""<!doctype html>
     letter-spacing: var(--display-track);
     line-height: 1.1;
   }
+  .meta-caption {
+    font-family: var(--font-pixel);
+    font-size: 10.5px;
+    color: var(--muted);
+  }
 
-  /* Live Run Health / Diegetic Redaction State Readout (capped at Redaction 50) */
-  .health-banner {
+  /* Subtle 4x4 Bayer-Dithered Live Telemetry Strip inside Overview */
+  .dither-strip-wrap {
+    margin: -4px 0 18px;
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--surface);
+  }
+  #ditherBanner {
+    width: 100%;
+    height: 54px;
+    display: block;
+    image-rendering: pixelated;
+  }
+
+  .hero-metrics {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: baseline;
-    gap: 14px;
-    padding-bottom: 16px;
-    margin-bottom: 16px;
-    border-bottom: 1px solid var(--hairline-soft);
+    gap: 16px;
+    padding-bottom: 18px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--seam);
   }
   .countdown-val {
     font-family: var(--font-mono);
-    font-size: clamp(1.75rem, 3vw, 2.35rem);
+    font-size: clamp(1.85rem, 3vw, 2.4rem);
     font-weight: 600;
     letter-spacing: -0.03em;
     line-height: 1.05;
@@ -1040,31 +1085,26 @@ DASHBOARD_HTML = r"""<!doctype html>
   .countdown-val.expired { color: var(--err); }
   .state-readout {
     font-family: 'Redaction 0', serif;
-    font-size: 1.25rem;
+    font-size: 1.3rem;
     line-height: 1.15;
     color: var(--ink);
   }
 
-  .kv-strip {
+  .kv-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
-    gap: 14px 18px;
-    padding-bottom: 16px;
-    margin-bottom: 16px;
-    border-bottom: 1px solid var(--hairline-soft);
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 14px 20px;
+    margin-bottom: 20px;
   }
   .kv-k {
-    font-family: var(--font-pixel);
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    font-size: 12px;
     color: var(--muted);
   }
   .kv-v {
     font-family: var(--font-mono);
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 500;
-    margin-top: 3px;
+    margin-top: 2px;
     overflow-wrap: anywhere;
   }
   .kv-v.ok { color: var(--ok); }
@@ -1080,75 +1120,65 @@ DASHBOARD_HTML = r"""<!doctype html>
   input[type=datetime-local] {
     font-family: var(--font-mono);
     font-size: 12.5px;
-    background: var(--bg);
+    background: var(--surface-sub);
     color: var(--ink);
-    border: 1px solid var(--hairline);
-    padding: 7px 10px;
-    min-height: 36px;
+    border: none;
+    border-radius: 9px;
+    padding: 8px 12px;
+    min-height: 38px;
   }
-  .feedback {
-    margin-top: 10px;
-    font-family: var(--font-pixel);
-    font-size: 11px;
-    color: var(--ok);
-    min-height: 18px;
+  input[type=datetime-local]:focus, textarea:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
   }
 
   /* Quota Meters */
-  .quota-item { margin-bottom: 15px; }
+  .quota-item { margin-bottom: 16px; }
   .quota-item:last-child { margin-bottom: 0; }
   .quota-line {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     gap: 10px;
-    font-family: var(--font-mono);
-    font-size: 12px;
-    margin-bottom: 6px;
+    font-size: 13px;
+    margin-bottom: 7px;
   }
+  .quota-val { font-family: var(--font-mono); font-size: 12.5px; font-weight: 500; }
   .quota-val.ok { color: var(--ok); }
   .quota-val.warn { color: var(--warn); }
   .quota-val.err { color: var(--err); }
-  .track {
-    height: 6px;
-    background: var(--bg);
-    border: 1px solid var(--hairline-soft);
+  .dither-meter {
+    width: 100%;
+    height: 12px;
+    display: block;
+    border-radius: 4px;
     overflow: hidden;
   }
-  .fill { height: 100%; transition: width 220ms ease; }
-  .fill.ok { background: var(--ok); }
-  .fill.warn { background: var(--warn); }
-  .fill.err { background: var(--err); }
+  .dither-meter.ok { color: var(--ok); }
+  .dither-meter.warn { color: var(--warn); }
+  .dither-meter.err { color: var(--err); }
 
   /* Delayed Requests / Sleep-Mode Inbox */
-  .inbox-layout {
+  .inbox-grid {
     display: grid;
     grid-template-columns: 1fr 1.35fr;
-    gap: 24px;
+    gap: 28px;
     align-items: start;
   }
-  @media (max-width: 960px) {
-    .inbox-layout { grid-template-columns: 1fr; }
-  }
-  .composer {
-    display: grid;
-    gap: 12px;
-  }
+  @media (max-width: 960px) { .inbox-grid { grid-template-columns: 1fr; } }
+  .composer { display: grid; gap: 12px; }
   .composer textarea, .edit-textarea {
     width: 100%;
-    min-height: 98px;
+    min-height: 104px;
     resize: vertical;
-    background: var(--bg);
+    background: var(--surface-sub);
     color: var(--ink);
-    border: 1px solid var(--hairline);
-    padding: 11px 12px;
+    border: none;
+    border-radius: 12px;
+    padding: 13px 14px;
     font-family: var(--font-body);
     font-size: 14px;
     line-height: 1.5;
-  }
-  .composer textarea:focus, .edit-textarea:focus, input[type=datetime-local]:focus {
-    outline: 1px solid var(--accent);
-    border-color: var(--accent);
   }
   .composer-bar {
     display: flex;
@@ -1157,53 +1187,23 @@ DASHBOARD_HTML = r"""<!doctype html>
     align-items: center;
     gap: 10px;
   }
-  .sleep-hint {
-    font-family: var(--font-pixel);
-    font-size: 10.5px;
-    color: var(--muted);
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-  }
 
-  .req-list {
-    display: grid;
-    border-top: 1px solid var(--hairline);
-  }
+  .req-list { display: grid; }
   .req-item {
     padding: 14px 0;
-    border-bottom: 1px solid var(--hairline-soft);
+    border-top: 1px solid var(--seam);
     display: grid;
     gap: 8px;
   }
+  .req-item:first-child { border-top: none; padding-top: 0; }
   .req-top {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
     gap: 8px;
-    font-family: var(--font-pixel);
-    font-size: 10.5px;
   }
-  .req-tags {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
-  .tag {
-    border: 1px solid var(--hairline);
-    padding: 2px 7px;
-    font-family: var(--font-pixel);
-    font-size: 10px;
-    letter-spacing: 0.04em;
-    color: var(--muted);
-  }
-  .tag.mode-reply { border-color: var(--accent); color: var(--accent); }
-  .tag.receipt-unread { color: var(--muted); }
-  .tag.receipt-read { border-color: var(--warn); color: var(--warn); }
-  .tag.receipt-done { border-color: var(--ok); color: var(--ok); }
-
+  .req-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .req-body {
     font-size: 14px;
     line-height: 1.55;
@@ -1211,9 +1211,9 @@ DASHBOARD_HTML = r"""<!doctype html>
     overflow-wrap: anywhere;
   }
   .req-reply {
-    border-left: 2px solid var(--ok);
-    background: var(--bg);
-    padding: 9px 12px;
+    background: var(--surface-sub);
+    border-radius: 10px;
+    padding: 10px 13px;
     font-size: 13px;
     line-height: 1.5;
   }
@@ -1222,43 +1222,30 @@ DASHBOARD_HTML = r"""<!doctype html>
     font-size: 10px;
     color: var(--ok);
     margin-bottom: 4px;
-    letter-spacing: 0.05em;
   }
-  .req-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-  }
+  .req-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
-  /* Tables & Wave List */
-  .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: 12px; }
-  th, td {
+  /* Tables & Wave List (sticky header, right-aligned numbers, whisper seams) */
+  .table-wrap { overflow-x: auto; max-height: 400px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    position: sticky;
+    top: 0;
+    background: var(--surface);
     text-align: left;
-    padding: 9px 10px;
-    border-bottom: 1px solid var(--hairline-soft);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+    padding: 10px 10px;
+    border-bottom: 1px solid var(--seam);
+  }
+  td {
+    padding: 11px 10px;
+    border-bottom: 1px solid var(--seam);
     vertical-align: top;
   }
-  th {
-    font-family: var(--font-pixel);
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
-    border-bottom: 1px solid var(--hairline);
-    font-weight: 400;
-  }
+  th.num, td.num { text-align: right; font-family: var(--font-mono); }
   tbody tr:last-child td { border-bottom: none; }
-  .cell-badge {
-    display: inline-block;
-    padding: 2px 7px;
-    border: 1px solid var(--hairline);
-    font-family: var(--font-pixel);
-    font-size: 10px;
-  }
-  .cell-badge.ok { border-color: var(--ok); color: var(--ok); }
-  .cell-badge.err { border-color: var(--err); color: var(--err); }
   .waves-table td { overflow-wrap: anywhere; }
   .waves-table td:nth-child(4), .waves-table td:nth-child(7) { white-space: nowrap; }
   .wave-list { display: none; }
@@ -1266,29 +1253,28 @@ DASHBOARD_HTML = r"""<!doctype html>
   @media (max-width: 760px) {
     .waves-desktop { display: none; }
     .wave-list { display: block; margin: 0; padding: 0; list-style: none; }
-    .wave-list li + li { border-top: 1px solid var(--hairline-soft); }
+    .wave-list li + li { border-top: 1px solid var(--seam); }
     .wave-list li { padding: 12px 0; overflow-wrap: anywhere; }
-    .wave-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-family: var(--font-mono); font-size: 12.5px; }
-    .wave-heading time { color: var(--muted); font-size: 11.5px; }
+    .wave-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; }
+    .wave-heading time { color: var(--muted); font-size: 12px; }
     .wave-details {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 6px 12px;
       margin: 8px 0 0;
-      font-family: var(--font-mono);
-      font-size: 12px;
+      font-size: 12.5px;
     }
-    .wave-details dt { color: var(--muted); font-family: var(--font-pixel); font-size: 9.5px; text-transform: uppercase; }
-    .wave-details dd { margin: 0; }
+    .wave-details dt { color: var(--muted); font-size: 11px; }
+    .wave-details dd { margin: 0; font-family: var(--font-mono); }
     .wave-details .wave-commit { grid-column: 1 / -1; }
   }
 
   /* Markdown & Log Viewers */
   .doc-viewer {
     background: var(--bg);
-    border: 1px solid var(--hairline-soft);
+    border-radius: 12px;
     padding: 16px 18px;
-    max-height: 430px;
+    max-height: 420px;
     overflow: auto;
     font-size: 13.5px;
     line-height: 1.6;
@@ -1308,39 +1294,39 @@ DASHBOARD_HTML = r"""<!doctype html>
   .doc-viewer blockquote {
     margin: 0.8em 0;
     padding: 4px 0 4px 14px;
-    border-left: 2px solid var(--hairline);
+    border-left: 2px solid var(--seam);
     color: var(--muted);
   }
-  .doc-viewer hr { border: none; border-top: 1px solid var(--hairline-soft); margin: 1em 0; }
+  .doc-viewer hr { border: none; border-top: 1px solid var(--seam); margin: 1em 0; }
   .doc-viewer code {
     font-family: var(--font-mono);
     font-size: 12px;
-    background: var(--bg-elev);
-    border: 1px solid var(--hairline-soft);
-    padding: 1px 5px;
+    background: var(--surface-sub);
+    padding: 2px 5px;
+    border-radius: 5px;
   }
   .doc-viewer pre {
     margin: 0.8em 0;
     padding: 12px 14px;
-    background: var(--bg-elev);
-    border: 1px solid var(--hairline-soft);
+    background: var(--surface-sub);
+    border-radius: 9px;
     overflow-x: auto;
   }
-  .doc-viewer pre code { background: transparent; border: none; padding: 0; }
+  .doc-viewer pre code { background: transparent; padding: 0; }
   .doc-viewer a { color: var(--accent); text-decoration: none; }
   .doc-viewer a:hover { text-decoration: underline; }
 
   pre.log-viewer {
     margin: 0;
     background: var(--bg);
-    border: 1px solid var(--hairline-soft);
-    padding: 14px 16px;
-    max-height: 430px;
+    border-radius: 12px;
+    padding: 15px 16px;
+    max-height: 420px;
     overflow: auto;
     -webkit-overflow-scrolling: touch;
     font-family: var(--font-mono);
     font-size: 12px;
-    line-height: 1.5;
+    line-height: 1.55;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
@@ -1348,19 +1334,39 @@ DASHBOARD_HTML = r"""<!doctype html>
   .backoff-box {
     margin-top: 14px;
     padding-top: 12px;
-    border-top: 1px solid var(--hairline-soft);
+    border-top: 1px solid var(--seam);
     font-family: var(--font-mono);
     font-size: 12px;
     color: var(--muted);
+  }
+
+  /* Quiet Sonner-style Toast */
+  .toast-host {
+    position: fixed;
+    right: max(20px, env(safe-area-inset-right));
+    bottom: max(20px, env(safe-area-inset-bottom));
+    z-index: 70;
+    display: grid;
+    gap: 8px;
+    max-width: 340px;
+  }
+  .toast {
+    background: var(--ink);
+    color: var(--bg);
+    padding: 10px 14px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
   }
 
   @media (max-width: 640px) {
     .wrap {
       padding: 0 max(14px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
     }
-    .topbar { padding: max(12px, env(safe-area-inset-top)) 0 12px; margin-bottom: 16px; }
-    .grid { gap: 16px; }
-    .panel { padding: 16px; }
+    .topbar { padding: max(12px, env(safe-area-inset-top)) 0 12px; }
+    .grid { gap: 14px; }
+    .card { padding: 18px 16px; border-radius: 14px; }
     .control-bar { flex-direction: column; align-items: stretch; }
     .control-bar .seg, #leftTabs { width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
     .seg button, .btn { min-height: 44px; }
@@ -1374,7 +1380,23 @@ DASHBOARD_HTML = r"""<!doctype html>
 </style>
 </head>
 <body>
+<canvas id="bgDither" aria-hidden="true"></canvas>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <pattern id="dither-track" width="8" height="8" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="2" height="2" fill="currentColor" opacity="0.24" />
+      <rect x="4" y="4" width="2" height="2" fill="currentColor" opacity="0.24" />
+    </pattern>
+    <pattern id="dither-fill" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="2" height="2" fill="currentColor" opacity="0.92" />
+      <rect x="2" y="2" width="2" height="2" fill="currentColor" opacity="0.92" />
+      <rect x="2" y="0" width="2" height="2" fill="currentColor" opacity="0.48" />
+    </pattern>
+  </defs>
+</svg>
 <div class="grain" aria-hidden="true"></div>
+<div class="toast-host" id="toastHost" aria-live="polite"></div>
+
 <div class="wrap">
   <header class="topbar">
     <div class="brand-col">
@@ -1395,19 +1417,20 @@ DASHBOARD_HTML = r"""<!doctype html>
   </header>
 
   <main class="grid">
-    <!-- 01: SCHEDULE & HARD CUTOFF -->
-    <section class="panel span-7">
-      <div class="panel-head">
-        <div>
-          <div class="eyebrow"><span class="reg">×</span> 01 · SCHEDULE &amp; RUN HEALTH</div>
-          <h2>Schedule and end time</h2>
-        </div>
-        <span class="pixel muted" id="syncStamp" style="font-size:10.5px;">Syncing...</span>
+    <!-- SCHEDULE & CUTOFF -->
+    <section class="card span-7">
+      <div class="card-head">
+        <h2>Schedule and end time</h2>
+        <span class="meta-caption" id="syncStamp">Syncing...</span>
       </div>
 
-      <div class="health-banner">
+      <div class="dither-strip-wrap">
+        <canvas id="ditherBanner" width="320" height="27" aria-hidden="true"></canvas>
+      </div>
+
+      <div class="hero-metrics">
         <div>
-          <div class="kv-k">Time remaining until cutoff</div>
+          <div class="kv-k">Remaining until cutoff</div>
           <div class="countdown-val" id="countdownVal">--</div>
         </div>
         <div style="text-align:right;">
@@ -1416,7 +1439,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         </div>
       </div>
 
-      <div class="kv-strip" id="metaStrip"></div>
+      <div class="kv-row" id="metaStrip"></div>
 
       <div class="control-bar">
         <div class="seg" role="group" aria-label="Adjust end time">
@@ -1426,35 +1449,28 @@ DASHBOARD_HTML = r"""<!doctype html>
           <button onclick="bumpCutoff(120)">+2h</button>
         </div>
         <input type="datetime-local" id="exactCutoff" aria-label="Set exact end time in your device time zone" />
-        <button class="btn btn-solid" onclick="setExactCutoff()">Set end time</button>
-        <button class="btn btn-accent" id="resumeNowBtn" style="display:none;" onclick="triggerResumeNow()">Hand off now</button>
+        <button class="btn btn-primary" onclick="setExactCutoff()">Set end time</button>
+        <button class="btn" id="resumeNowBtn" style="display:none;" onclick="triggerResumeNow()">Hand off now</button>
       </div>
-      <div class="feedback" id="cutoffMsg"></div>
     </section>
 
-    <!-- 02: PROVIDER QUOTAS -->
-    <section class="panel span-5">
-      <div class="panel-head">
-        <div>
-          <div class="eyebrow"><span class="reg">×</span> 02 · QUOTA TELEMETRY</div>
-          <h2>Provider quota remaining</h2>
-        </div>
-        <span class="pixel muted" id="usageMeta" style="font-size:10.5px;">Polling</span>
+    <!-- PROVIDER QUOTAS -->
+    <section class="card span-5">
+      <div class="card-head">
+        <h2>Provider quotas</h2>
+        <span class="meta-caption" id="usageMeta">Polling</span>
       </div>
       <div id="usageBox"></div>
     </section>
 
-    <!-- 03: DELAYED REQUESTS (SLEEP-MODE INBOX) -->
-    <section class="panel span-12">
-      <div class="panel-head">
-        <div>
-          <div class="eyebrow"><span class="reg">×</span> 03 · SLEEP-MODE INBOX</div>
-          <h2>Delayed requests</h2>
-        </div>
-        <span class="sleep-hint" id="sleepHint"><span class="pip"></span>Ready to queue for next wake</span>
+    <!-- DELAYED REQUESTS (SLEEP-MODE INBOX) -->
+    <section class="card span-12">
+      <div class="card-head">
+        <h2>Delayed requests</h2>
+        <span class="pill" id="sleepHint"><span class="pip"></span>Ready for next wake</span>
       </div>
 
-      <div class="inbox-layout">
+      <div class="inbox-grid">
         <form class="composer" id="reqForm" onsubmit="submitRequest(event)">
           <textarea id="reqText" placeholder="Queue an instruction for the orchestrator to read and employ immediately when it wakes up..." aria-label="Delayed request message"></textarea>
           <div class="composer-bar">
@@ -1462,15 +1478,14 @@ DASHBOARD_HTML = r"""<!doctype html>
               <button type="button" id="mode-reply" class="active" onclick="setComposerMode('reply')">Respond back</button>
               <button type="button" id="mode-complete" onclick="setComposerMode('complete_only')">Mark complete only</button>
             </div>
-            <button type="submit" class="btn btn-solid">Queue request</button>
+            <button type="submit" class="btn btn-primary">Queue request</button>
           </div>
-          <div class="feedback" id="reqFeedback"></div>
         </form>
 
         <div>
-          <div class="panel-head" style="margin-bottom:0;padding-bottom:10px;border-bottom:none;">
-            <span class="pixel muted" style="font-size:10.5px;" id="reqCounts">0 queued</span>
-            <span class="pixel muted" style="font-size:10px;">ONE-WAY READ RECEIPTS · UNREAD ITEMS EDITABLE</span>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+            <span class="meta-caption" id="reqCounts">0 unread · 0 read · 0 completed</span>
+            <span class="meta-caption">One-way read receipts</span>
           </div>
           <div class="req-list" id="reqList">
             <div class="req-item"><span class="muted">No delayed requests queued yet.</span></div>
@@ -1479,27 +1494,21 @@ DASHBOARD_HTML = r"""<!doctype html>
       </div>
     </section>
 
-    <!-- 04: AUTO-RECOVERY & WATCHDOG -->
-    <section class="panel span-12">
-      <div class="panel-head">
-        <div>
-          <div class="eyebrow"><span class="reg">×</span> 04 · WATCHDOG &amp; RECOVERY</div>
-          <h2>Auto-recovery and backup restart</h2>
-        </div>
-        <span class="pixel muted" id="wdSummary" style="font-size:10.5px;">Checking watchdog</span>
+    <!-- AUTO-RECOVERY & WATCHDOG -->
+    <section class="card span-12">
+      <div class="card-head">
+        <h2>Auto-recovery and watchdog</h2>
+        <span class="meta-caption" id="wdSummary">Checking</span>
       </div>
-      <div class="kv-strip" id="watchdogGrid" style="border-bottom:none;padding-bottom:0;margin-bottom:0;"></div>
+      <div class="kv-row" id="watchdogGrid" style="margin-bottom:0;"></div>
       <div class="backoff-box" id="backoffBox" style="display:none;"></div>
     </section>
 
-    <!-- 05: RECENT WAVES -->
-    <section class="panel span-12">
-      <div class="panel-head">
-        <div>
-          <div class="eyebrow"><span class="reg">×</span> 05 · WAVE LEDGER</div>
-          <h2>Recent waves</h2>
-        </div>
-        <span class="pixel muted" id="waveCount" style="font-size:10.5px;">0 recorded</span>
+    <!-- RECENT WAVES -->
+    <section class="card span-12">
+      <div class="card-head">
+        <h2>Recent waves</h2>
+        <span class="meta-caption" id="waveCount">0 recorded</span>
       </div>
       <div class="table-wrap waves-desktop">
         <table class="waves-table">
@@ -1511,7 +1520,7 @@ DASHBOARD_HTML = r"""<!doctype html>
               <th>Mode</th>
               <th>Outcome</th>
               <th>Progress</th>
-              <th>Duration</th>
+              <th class="num">Duration</th>
               <th>Commit</th>
             </tr>
           </thead>
@@ -1525,13 +1534,10 @@ DASHBOARD_HTML = r"""<!doctype html>
       </ul>
     </section>
 
-    <!-- 06: MESSAGE BOARD / HANDOFF / LEDGER -->
-    <section class="panel span-6">
-      <div class="panel-head">
-        <div>
-          <div class="eyebrow"><span class="reg">×</span> 06 · ARTIFACTS</div>
-          <h2>Message board and notes</h2>
-        </div>
+    <!-- MESSAGE BOARD / HANDOFF / LEDGER -->
+    <section class="card span-6">
+      <div class="card-head">
+        <h2>Notes and handoff</h2>
         <div class="seg" id="leftTabs">
           <button class="active" onclick="selectLeftTab('message_board', this)">Board</button>
           <button onclick="selectLeftTab('handoff', this)">Handoff</button>
@@ -1541,14 +1547,11 @@ DASHBOARD_HTML = r"""<!doctype html>
       <div class="doc-viewer" id="leftDoc"></div>
     </section>
 
-    <!-- 07: SUPERVISOR LOG -->
-    <section class="panel span-6">
-      <div class="panel-head">
-        <div>
-          <div class="eyebrow"><span class="reg">×</span> 07 · SUPERVISOR STREAM</div>
-          <h2>Supervisor log</h2>
-        </div>
-        <span class="pixel muted" style="font-size:10.5px;">ANNOTATED TAIL</span>
+    <!-- SUPERVISOR LOG -->
+    <section class="card span-6">
+      <div class="card-head">
+        <h2>Supervisor log</h2>
+        <span class="meta-caption">Live tail</span>
       </div>
       <pre class="log-viewer" id="logPre">(no supervisor.log yet)</pre>
     </section>
@@ -1560,6 +1563,17 @@ let LAST_DATA = null;
 let LEFT_TAB = 'message_board';
 let COMPOSER_MODE = 'reply';
 let EDITING_ID = null;
+let DITHER_PHASE = 0;
+
+function toast(msg) {
+  const host = document.getElementById('toastHost');
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = msg;
+  host.appendChild(el);
+  while (host.children.length > 3) host.removeChild(host.firstChild);
+  setTimeout(() => el.remove(), 4200);
+}
 
 function setTheme(mode) {
   document.documentElement.setAttribute('data-theme', mode);
@@ -1568,6 +1582,8 @@ function setTheme(mode) {
     const el = document.getElementById('theme-' + m);
     if (el) el.classList.toggle('active', m === mode);
   });
+  drawBgDither();
+  drawDitherBanner();
 }
 (function initTheme() {
   let saved = 'auto';
@@ -1600,7 +1616,6 @@ function renderMarkdown(md) {
   const lines = md.replace(/\r\n/g, '\n').split('\n');
   let html = '';
   let i = 0;
-
   while (i < lines.length) {
     const line = lines[i];
     if (/^```/.test(line.trim())) {
@@ -1613,7 +1628,6 @@ function renderMarkdown(md) {
     }
     if (!line.trim()) { i++; continue; }
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) { html += '<hr />'; i++; continue; }
-
     const hMatch = line.match(/^(#{1,4})\s+(.*)$/);
     if (hMatch) {
       const lvl = hMatch[1].length;
@@ -1621,16 +1635,12 @@ function renderMarkdown(md) {
       i++;
       continue;
     }
-
     if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
       const splitRow = r => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
       const headers = splitRow(line);
       i += 2;
       const bodyRows = [];
-      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) {
-        bodyRows.push(splitRow(lines[i]));
-        i++;
-      }
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) { bodyRows.push(splitRow(lines[i])); i++; }
       html += '<div class="table-wrap"><table><thead><tr>' +
         headers.map(h => `<th>${fmtInline(h)}</th>`).join('') +
         '</tr></thead><tbody>' +
@@ -1638,36 +1648,29 @@ function renderMarkdown(md) {
         '</tbody></table></div>';
       continue;
     }
-
     if (/^>\s?/.test(line)) {
       const qLines = [];
       while (i < lines.length && /^>\s?/.test(lines[i])) { qLines.push(lines[i].replace(/^>\s?/, '')); i++; }
       html += `<blockquote><p>${qLines.map(fmtInline).join('<br />')}</p></blockquote>`;
       continue;
     }
-
     if (/^\s*[-*+]\s+/.test(line)) {
       const items = [];
       while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*[-*+]\s+/, '')); i++; }
       html += '<ul>' + items.map(it => `<li>${fmtInline(it)}</li>`).join('') + '</ul>';
       continue;
     }
-
     if (/^\s*\d+\.\s+/.test(line)) {
       const items = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*\d+\.\s+/, '')); i++; }
       html += '<ol>' + items.map(it => `<li>${fmtInline(it)}</li>`).join('') + '</ol>';
       continue;
     }
-
     const pLines = [];
     while (
       i < lines.length && lines[i].trim() &&
       !/^(#{1,4}\s|```|>\s?|\s*[-*+]\s+|\s*\d+\.\s+|(-{3,}|\*{3,}|_{3,})$)/.test(lines[i])
-    ) {
-      pLines.push(lines[i]);
-      i++;
-    }
+    ) { pLines.push(lines[i]); i++; }
     html += `<p>${pLines.map(fmtInline).join('<br />')}</p>`;
   }
   return html;
@@ -1692,6 +1695,101 @@ function healthFontFamily(state, streak, cutoffExpired) {
   return "'Redaction 20', serif";
 }
 
+// Restrained 4x4 Ordered Bayer-Dithered Activity Horizon
+const BAYER4 = [
+  [0/16,  8/16,  2/16, 10/16],
+  [12/16, 4/16, 14/16,  6/16],
+  [3/16, 11/16,  1/16,  9/16],
+  [15/16, 7/16, 13/16,  5/16],
+];
+function hexToRgb(hex) {
+  const c = hex.trim().replace('#', '');
+  return [parseInt(c.slice(0,2),16), parseInt(c.slice(2,4),16), parseInt(c.slice(4,6),16)];
+}
+function drawBgDither() {
+  const canvas = document.getElementById('bgDither');
+  if (!canvas) return;
+  const cell = 3;
+  const w = Math.max(120, Math.ceil(window.innerWidth / cell));
+  const h = Math.max(90, Math.ceil(window.innerHeight / cell));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
+  const s = getComputedStyle(document.documentElement);
+  const paper = hexToRgb(s.getPropertyValue('--dither-paper'));
+  const ink = hexToRgb(s.getPropertyValue('--dither-ink'));
+  const st = LAST_DATA?.status?.state || 'interactive';
+  const drift = DITHER_PHASE * (st === 'running_wave' ? 0.55 : 0.22);
+
+  for (let y = 0; y < h; y++) {
+    const yn = y / h;
+    for (let x = 0; x < w; x++) {
+      const xn = x / w;
+      const edgeX = Math.pow(Math.abs(xn - 0.5) * 2.0, 1.65);
+      const topFade = Math.max(0, 1.0 - yn * 2.2) * 0.44;
+      const bottomCorner = Math.max(0, (yn - 0.55) * 1.45) * edgeX * 0.48;
+      const contour =
+        Math.sin(xn * 6.5 + yn * 4.2 - drift) * 0.14 +
+        Math.cos(xn * 11.0 - yn * 7.5 + drift * 0.7) * 0.08;
+      const rawTone = edgeX * 0.46 + topFade + bottomCorner + contour * (0.35 + edgeX * 0.65);
+      const tone = Math.max(0, Math.min(0.40, rawTone));
+      const t = BAYER4[y & 3][x & 3];
+      const idx = (y * w + x) * 4;
+      if (tone > t) {
+        data[idx]     = Math.round(paper[0] + (ink[0] - paper[0]) * 0.42);
+        data[idx + 1] = Math.round(paper[1] + (ink[1] - paper[1]) * 0.42);
+        data[idx + 2] = Math.round(paper[2] + (ink[2] - paper[2]) * 0.42);
+      } else {
+        data[idx] = paper[0]; data[idx + 1] = paper[1]; data[idx + 2] = paper[2];
+      }
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function drawDitherBanner() {
+  const canvas = document.getElementById('ditherBanner');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const w = canvas.width, h = canvas.height;
+  const img = ctx.createImageData(w, h);
+  const data = img.data;
+  const s = getComputedStyle(document.documentElement);
+  const dark = hexToRgb(s.getPropertyValue('--dither-dark'));
+  const mid = hexToRgb(s.getPropertyValue('--dither-mid'));
+  const light = hexToRgb(s.getPropertyValue('--dither-light'));
+  const accent = hexToRgb(s.getPropertyValue('--accent'));
+
+  const st = LAST_DATA?.status?.state || 'interactive';
+  const speed = st === 'running_wave' ? 1.5 : (st === 'sleeping' ? 0.35 : 0.75);
+  const alertMode = st === 'circuit_open';
+
+  for (let y = 0; y < h; y++) {
+    const yn = y / h;
+    for (let x = 0; x < w; x++) {
+      const xn = x / w;
+      const wave =
+        Math.sin(xn * 11.0 - DITHER_PHASE * speed) * 0.28 +
+        Math.cos(xn * 23.0 + DITHER_PHASE * speed * 0.6) * 0.14 +
+        0.52;
+      const dist = Math.max(0, 1 - Math.abs(yn - wave) * 2.2);
+      const lum = Math.max(0, Math.min(1, dist * (0.85 - Math.abs(xn - 0.5) * 0.55)));
+      const t = BAYER4[y & 3][x & 3];
+      let rgb = dark;
+      if (lum > 0.66 && lum > t) rgb = alertMode ? accent : light;
+      else if (lum > 0.22 && lum * 1.15 > t) rgb = mid;
+      const idx = (y * w + x) * 4;
+      data[idx] = rgb[0]; data[idx+1] = rgb[1]; data[idx+2] = rgb[2]; data[idx+3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
 function renderMeter(label, pct, detail) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   const cls = tierClass(clamped);
@@ -1701,7 +1799,10 @@ function renderMeter(label, pct, detail) {
         <span>${esc(label)}</span>
         <span class="quota-val ${cls}">${clamped}%${detail ? ' · ' + esc(detail) : ''}</span>
       </div>
-      <div class="track"><div class="fill ${cls}" style="width:${clamped}%"></div></div>
+      <svg class="dither-meter ${cls}" viewBox="0 0 200 12" preserveAspectRatio="none" role="meter" aria-label="${esc(label)}" aria-valuenow="${clamped}" aria-valuemin="0" aria-valuemax="100">
+        <rect x="0" y="0" width="200" height="12" fill="url(#dither-track)" />
+        <rect x="0" y="0" width="${clamped * 2}" height="12" fill="url(#dither-fill)" />
+      </svg>
     </div>`;
 }
 
@@ -1745,9 +1846,11 @@ function renderRequests(items, runState) {
   const sleepStates = new Set(['sleeping', 'waiting_for_sol_80', 'circuit_open']);
   const hint = document.getElementById('sleepHint');
   if (sleepStates.has(runState)) {
-    hint.innerHTML = `<span class="pip warn"></span>Orchestrator in ${esc(runState.replace(/_/g, ' '))} — queued requests will be read immediately on wake`;
+    hint.className = 'pill warn';
+    hint.innerHTML = `<span class="pip"></span>Sleeping · reads immediately on wake`;
   } else {
-    hint.innerHTML = `<span class="pip ok"></span>Orchestrator active — queued requests picked up on next wave`;
+    hint.className = 'pill ok';
+    hint.innerHTML = `<span class="pip"></span>Active · queued for next wave`;
   }
 
   const pending = items.filter(i => i.status === 'pending').length;
@@ -1760,51 +1863,43 @@ function renderRequests(items, runState) {
     box.innerHTML = '<div class="req-item"><span class="muted">No delayed requests queued yet.</span></div>';
     return;
   }
-
-  // Avoid clobbering an active inline edit form during background 5s polling
-  if (EDITING_ID && items.some(i => i.id === EDITING_ID && i.status === 'pending')) {
-    return;
-  }
-  if (EDITING_ID) {
-    // Request was just viewed by orchestrator while editing -> lock it cleanly
-    EDITING_ID = null;
-  }
+  if (EDITING_ID && items.some(i => i.id === EDITING_ID && i.status === 'pending')) return;
+  if (EDITING_ID) EDITING_ID = null;
 
   box.innerHTML = items.map(it => {
     const unread = it.status === 'pending' && !it.viewed_at;
-    const modeLabel = it.response_mode === 'reply' ? 'RESPOND BACK' : 'COMPLETE ONLY';
-    const modeCls = it.response_mode === 'reply' ? 'mode-reply' : '';
-    let receiptHtml = '';
+    const modePill = it.response_mode === 'reply'
+      ? '<span class="pill accent">Respond back</span>'
+      : '<span class="pill">Complete only</span>';
+
+    let receiptPill = '';
     if (it.status === 'completed') {
       const doneAt = formatTime(it.completed_at);
-      receiptHtml = `<span class="tag receipt-done">COMPLETED${it.completed_by ? ' · ' + esc(it.completed_by) : ''}${doneAt ? ' · ' + esc(doneAt) : ''}</span>`;
+      receiptPill = `<span class="pill ok"><span class="pip"></span>Completed${it.completed_by ? ' · ' + esc(it.completed_by) : ''}${doneAt ? ' · ' + esc(doneAt) : ''}</span>`;
     } else if (it.viewed_at) {
       const readAt = formatTime(it.viewed_at);
-      receiptHtml = `<span class="tag receipt-read">READ${it.viewed_by ? ' BY ' + esc(it.viewed_by) : ''}${readAt ? ' · ' + esc(readAt) : ''}</span>`;
+      receiptPill = `<span class="pill warn"><span class="pip"></span>Read${it.viewed_by ? ' by ' + esc(it.viewed_by) : ''}${readAt ? ' · ' + esc(readAt) : ''}</span>`;
     } else {
-      receiptHtml = `<span class="tag receipt-unread">QUEUED · UNREAD</span>`;
+      receiptPill = `<span class="pill">Unread</span>`;
     }
 
     const replyBlock = (it.status === 'completed' && it.response_mode === 'reply' && it.response)
       ? `<div class="req-reply"><div class="req-reply-head">MODEL RESPONSE</div><div>${esc(it.response)}</div></div>`
       : (it.status === 'completed' && it.response_mode === 'complete_only'
-        ? `<div class="pixel muted" style="font-size:10.5px;">Marked complete without reply.</div>` : '');
+        ? `<div class="meta-caption">Marked complete without reply.</div>` : '');
 
     const actions = unread
       ? `<div class="req-actions">
            <button type="button" class="btn btn-sm" onclick="startEditRequest('${esc(it.id)}')">Edit</button>
-           <button type="button" class="btn btn-sm btn-accent" onclick="deleteRequest('${esc(it.id)}')">Delete</button>
+           <button type="button" class="btn btn-sm btn-danger" onclick="deleteRequest('${esc(it.id)}')">Delete</button>
          </div>`
       : '';
 
     return `
       <div class="req-item" data-req-id="${esc(it.id)}">
         <div class="req-top">
-          <div class="req-tags">
-            <span class="tag ${modeCls}">${modeLabel}</span>
-            ${receiptHtml}
-          </div>
-          <span class="muted">${esc(formatTime(it.created_at))}</span>
+          <div class="req-tags">${modePill}${receiptPill}</div>
+          <span class="meta-caption">${esc(formatTime(it.created_at))}</span>
         </div>
         <div class="req-body">${esc(it.text)}</div>
         ${replyBlock}
@@ -1821,7 +1916,7 @@ function startEditRequest(id) {
   const el = document.querySelector(`.req-item[data-req-id="${id}"]`);
   if (!el) return;
   el.innerHTML = `
-    <div class="req-top"><span class="tag">EDITING UNREAD REQUEST · ${esc(id)}</span></div>
+    <span class="meta-caption">Editing unread request</span>
     <textarea class="edit-textarea" id="editText-${esc(id)}">${esc(item.text)}</textarea>
     <div class="composer-bar">
       <div class="seg">
@@ -1830,7 +1925,7 @@ function startEditRequest(id) {
       </div>
       <div class="req-actions">
         <button type="button" class="btn btn-sm" onclick="cancelEditRequest()">Cancel</button>
-        <button type="button" class="btn btn-sm btn-solid" onclick="saveEditRequest('${esc(id)}')">Save</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="saveEditRequest('${esc(id)}')">Save changes</button>
       </div>
     </div>`;
   el.dataset.editMode = item.response_mode;
@@ -1860,14 +1955,14 @@ async function saveEditRequest(id) {
   });
   const data = await res.json();
   EDITING_ID = null;
-  document.getElementById('reqFeedback').textContent = res.ok ? 'Updated unread request.' : (data.error || 'Could not update');
+  toast(res.ok ? 'Updated unread request' : (data.error || 'Could not update'));
   fetchState();
 }
 
 async function deleteRequest(id) {
   const res = await fetch(`/api/requests/${encodeURIComponent(id)}`, { method: 'DELETE' });
   const data = await res.json();
-  document.getElementById('reqFeedback').textContent = res.ok ? 'Deleted unread request.' : (data.error || 'Could not delete');
+  toast(res.ok ? 'Deleted unread request' : (data.error || 'Could not delete'));
   fetchState();
 }
 
@@ -1884,11 +1979,10 @@ async function submitRequest(ev) {
   const data = await res.json();
   if (res.ok) {
     ta.value = '';
-    document.getElementById('reqFeedback').textContent =
-      COMPOSER_MODE === 'reply' ? 'Queued (model will respond back).' : 'Queued (mark complete only).';
+    toast(COMPOSER_MODE === 'reply' ? 'Request queued (respond back)' : 'Request queued (complete only)');
     fetchState();
   } else {
-    document.getElementById('reqFeedback').textContent = data.error || 'Failed to queue request';
+    toast(data.error || 'Failed to queue request');
   }
 }
 
@@ -1918,13 +2012,13 @@ function renderWaves(waves, now) {
     const title = esc(formatTime(w.ts_iso));
     const time = timestamp
       ? `<time datetime="${esc(w.ts_iso)}" title="${title}">${esc(timestamp)}</time>` : 'Unknown';
-    const outcome = `<span class="cell-badge ${w.success ? 'ok' : 'err'}">${w.success ? 'OK' : 'FAIL'}</span>`;
+    const outcome = `<span class="pill ${w.success ? 'ok' : 'err'}">${w.success ? 'OK' : 'Failed'}</span>`;
     const progress = w.progress ? 'Yes' : 'No';
     const duration = w.duration_s == null ? 'n/a' : `${esc(w.duration_s)}s`;
-    const commit = [w.head && esc(w.head), w.commit_subject && esc(w.commit_subject)].filter(Boolean).join(' · ') || 'None';
+    const commit = [w.head && `<span class="mono">${esc(w.head)}</span>`, w.commit_subject && esc(w.commit_subject)].filter(Boolean).join(' · ') || 'None';
     rows.push(`<tr>
-      <td>#${esc(w.wave)}</td><td>${time}</td><td>${esc(w.provider)}</td><td>${esc(w.mode)}</td>
-      <td>${outcome}</td><td>${progress}</td><td>${duration}</td><td>${commit}</td>
+      <td class="mono">#${esc(w.wave)}</td><td>${time}</td><td>${esc(w.provider)}</td><td>${esc(w.mode)}</td>
+      <td>${outcome}</td><td>${progress}</td><td class="num">${duration}</td><td>${commit}</td>
     </tr>`);
     cards.push(`<li>
       <div class="wave-heading"><strong>Wave #${esc(w.wave)}</strong>${outcome}${time}</div>
@@ -1948,13 +2042,13 @@ async function fetchState() {
 
   document.getElementById('title').textContent = d.run_id;
   document.getElementById('subtitle').textContent = d.run_dir;
-  document.getElementById('syncStamp').textContent = 'SYNCED ' + formatTime(d.now, d.now);
+  document.getElementById('syncStamp').textContent = 'Synced ' + formatTime(d.now, d.now);
   document.getElementById('syncStamp').title = formatTime(d.now);
 
   const tsLink = document.getElementById('tsLink');
   if (d.tailscale_url) {
     tsLink.href = d.tailscale_url;
-    tsLink.textContent = 'TAILSCALE · ' + d.tailscale_url.replace(/^https?:\/\//, '');
+    tsLink.textContent = 'Tailscale · ' + d.tailscale_url.replace(/^https?:\/\//, '');
     tsLink.style.display = 'inline';
   } else {
     tsLink.style.display = 'none';
@@ -1964,7 +2058,7 @@ async function fetchState() {
   const c = d.cutoff;
   const expired = Boolean(c.exists && (c.remaining_seconds ?? 0) <= 0);
   const stateEl = document.getElementById('runStateLabel');
-  stateEl.textContent = st.replace(/_/g, ' ').toUpperCase();
+  stateEl.textContent = st.replace(/_/g, ' ');
   stateEl.style.fontFamily = healthFontFamily(st, d.status.no_progress_streak || 0, expired);
 
   const cdEl = document.getElementById('countdownVal');
@@ -1993,7 +2087,7 @@ async function fetchState() {
   document.getElementById('resumeNowBtn').style.display = (st === 'waiting_for_sol_80' && !d.resume_now) ? 'inline-flex' : 'none';
 
   document.getElementById('usageMeta').textContent =
-    d.usage.updated_at ? 'UPDATED ' + formatTime(d.usage.updated_at, d.now) : 'POLLING';
+    d.usage.updated_at ? 'Updated ' + formatTime(d.usage.updated_at, d.now) : 'Polling';
   document.getElementById('usageMeta').title = formatTime(d.usage.updated_at);
   let uHtml = '';
   const agy = d.usage.antigravity || {};
@@ -2033,20 +2127,20 @@ async function fetchState() {
   let wdClass = 'warn';
   if (wd.armed) {
     wdLabel = wd.state === 'restarting'
-      ? 'Supervisor dropped out · restarting at ' + (nextRestart || 'soon')
-      : 'Armed · auto-restarts run.py on crash before cutoff';
+      ? 'Restarting at ' + (nextRestart || 'soon')
+      : 'Armed · auto-restarts run.py before cutoff';
     wdClass = wd.state === 'restarting' ? 'warn' : 'ok';
   } else if (wd.state === 'stopped_complete' || wd.state === 'stopped_cutoff') {
     wdLabel = 'Finished cleanly (' + wd.state.replace(/_/g, ' ') + ')';
     wdClass = 'ok';
   } else if (wd.script_present) {
-    wdLabel = 'Watchdog ready (launch watchdog.py to enable auto-restart)';
+    wdLabel = 'Watchdog ready (launch watchdog.py to arm)';
   }
   document.getElementById('wdSummary').textContent = wdLabel;
 
   const wdItems = [
-    ['Watchdog status', wd.armed ? 'Armed & monitoring' : (wd.state || 'Inactive'), wdClass],
-    ['Supervisor process', wd.supervisor_alive ? 'Running' : 'Not running', wd.supervisor_alive ? 'ok' : 'warn'],
+    ['Watchdog', wd.armed ? 'Armed' : (wd.state || 'Inactive'), wdClass],
+    ['Supervisor', wd.supervisor_alive ? 'Running' : 'Stopped', wd.supervisor_alive ? 'ok' : 'warn'],
     ['Auto-restarts', String(wd.restarts ?? 0), (wd.restarts ?? 0) > 0 ? 'warn' : 'ok'],
     ['Next recovery', nextRestart || (lastRestart ? 'Last: ' + lastRestart : 'Standby'), ''],
   ];
@@ -2059,7 +2153,7 @@ async function fetchState() {
   const backoffBox = document.getElementById('backoffBox');
   if (backoffKeys.length) {
     backoffBox.style.display = 'block';
-    backoffBox.innerHTML = 'Model backoff timers (will automatically retry): ' +
+    backoffBox.innerHTML = 'Model backoffs: ' +
       backoffKeys.map(k => `<strong>${esc(k)}</strong>: ${esc(formatTime(backoffs[k], d.now) || 'Unknown')}`).join(' · ');
   } else {
     backoffBox.style.display = 'none';
@@ -2068,6 +2162,8 @@ async function fetchState() {
   renderWaves(d.metrics || [], d.now);
 
   renderDocs();
+  drawBgDither();
+  drawDitherBanner();
 }
 
 async function bumpCutoff(mins) {
@@ -2077,8 +2173,7 @@ async function bumpCutoff(mins) {
     body: JSON.stringify({ delta_minutes: mins }),
   });
   const d = await res.json();
-  document.getElementById('cutoffMsg').textContent =
-    d.cutoff_iso ? 'Updated cutoff to ' + formatTime(d.cutoff_iso) : (d.error || 'Failed');
+  toast(d.cutoff_iso ? 'Updated cutoff to ' + formatTime(d.cutoff_iso) : (d.error || 'Failed'));
   fetchState();
 }
 async function setExactCutoff() {
@@ -2091,23 +2186,36 @@ async function setExactCutoff() {
     body: JSON.stringify({ cutoff: cutoff.toISOString() }),
   });
   const d = await res.json();
-  document.getElementById('cutoffMsg').textContent =
-    d.cutoff_iso ? 'Locked cutoff to ' + formatTime(d.cutoff_iso) : (d.error || 'Failed');
+  toast(d.cutoff_iso ? 'Cutoff set to ' + formatTime(d.cutoff_iso) : (d.error || 'Failed'));
   fetchState();
 }
 async function triggerResumeNow() {
   await fetch('/api/resume-now', { method: 'POST' });
-  document.getElementById('cutoffMsg').textContent = 'Signaled immediate handoff.';
+  toast('Signaled immediate handoff');
   fetchState();
 }
 async function refreshUsage() {
-  document.getElementById('usageMeta').textContent = 'POLLING...';
+  document.getElementById('usageMeta').textContent = 'Polling...';
   await fetch('/api/refresh-usage', { method: 'POST' });
+  toast('Refreshing provider quotas');
   fetchState();
 }
 
+const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+function tickDither() {
+  if (!prefersReduced) {
+    DITHER_PHASE += 0.035;
+    drawBgDither();
+    drawDitherBanner();
+    requestAnimationFrame(tickDither);
+  }
+}
+
+window.addEventListener('resize', drawBgDither);
+drawBgDither();
 fetchState();
 setInterval(fetchState, 5000);
+if (!prefersReduced) requestAnimationFrame(tickDither);
 </script>
 </body>
 </html>
