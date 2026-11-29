@@ -15,12 +15,13 @@ set -euo pipefail
 #   ./skills-ctl.sh remove-dep <name>
 #   ./skills-ctl.sh update          # Run 5-hour delta sync (repo + external skills + added/removed deps)
 #   ./skills-ctl.sh upgrade-all     # Run weekly full update (upgrade all deps + full skill sync)
+#   ./skills-ctl.sh diagram [--open]# Launch standalone interactive architecture visualizer
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
-  sed -n '4,17p' "$0"
+  sed -n '4,18p' "$0"
 }
 
 CMD="${1:-}"
@@ -220,6 +221,10 @@ EOF
 
   upgrade-all)
     "${REPO_DIR}/weekly-update.sh" --verbose
+    ;;
+
+  diagram)
+    python3 "${REPO_DIR}/visualizer/server.py" "$@"
     ;;
 
   *)

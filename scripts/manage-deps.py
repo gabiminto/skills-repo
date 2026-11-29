@@ -21,6 +21,7 @@ Zero third-party dependencies — Python 3.9+ stdlib only.
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import platform
@@ -132,32 +133,46 @@ def run_shell(cmd: str, timeout: int = 300) -> tuple[bool, str]:
         return False, str(exc)
 
 
+def is_dep_present(dep: dict) -> tuple[bool, str]:
+    """Check whether a dependency is installed via `check_glob` (fonts/assets) or `check_cmd` (CLI)."""
+    globs = dep.get("check_glob")
+    if globs:
+        if isinstance(globs, str):
+            globs = [globs]
+        for pat in globs:
+            if glob.glob(os.path.expanduser(pat)):
+                return True, "font"
+        return False, "font"
+    check_cmd = dep.get("check_cmd", dep["name"])
+    return shutil.which(check_cmd) is not None, check_cmd
+
+
 def install_one(dep: dict, state: dict, quiet: bool = False) -> tuple[str, bool]:
     """Check before installing a single dependency. Returns (status, warning_occurred)."""
     name = dep["name"]
-    check_cmd = dep.get("check_cmd", name)
+    present, check_label = is_dep_present(dep)
     managed = state.setdefault("managed", {})
 
-    if shutil.which(check_cmd) is not None:
+    if present:
         prev = managed.get(name, {})
         managed[name] = {
             "installed_by_hub": bool(prev.get("installed_by_hub", False)),
             "method": prev.get("method", "existing"),
-            "check_cmd": check_cmd,
+            "check_cmd": check_label,
             "uninstall": dep.get("uninstall", {}),
         }
         if not quiet:
-            print(f"[ok]   dep '{name}' ({check_cmd}): already installed")
+            print(f"[ok]   dep '{name}' ({check_label}): already installed")
         return "already_installed", False
 
     method, cmd = pick_command(dep.get("install", {}))
     if not cmd:
         if not quiet:
-            print(f"[warn] dep '{name}' ({check_cmd}) is missing and no compatible installer is available on this machine; skipping.", file=sys.stderr)
+            print(f"[warn] dep '{name}' ({check_label}) is missing and no compatible installer is available on this machine; skipping.", file=sys.stderr)
         managed[name] = {
             "installed_by_hub": False,
             "method": "missing",
-            "check_cmd": check_cmd,
+            "check_cmd": check_label,
             "uninstall": dep.get("uninstall", {}),
         }
         return "no_installer", True
@@ -173,7 +188,7 @@ def install_one(dep: dict, state: dict, quiet: bool = False) -> tuple[str, bool]
     managed[name] = {
         "installed_by_hub": True,
         "method": method,
-        "check_cmd": check_cmd,
+        "check_cmd": check_label,
         "uninstall": dep.get("uninstall", {}),
     }
     if not quiet:
@@ -306,11 +321,11 @@ def cmd_upgrade_all(args: argparse.Namespace) -> int:
 
     for dep in deps:
         name = dep["name"]
-        check_cmd = dep.get("check_cmd", name)
-        if shutil.which(check_cmd) is None:
+        present, check_label = is_dep_present(dep)
+        if not present:
             skipped.append(name)
             if not args.quiet:
-                print(f"[skip] dep '{name}' ({check_cmd}) not installed; skipping upgrade.")
+                print(f"[skip] dep '{name}' ({check_label}) not installed; skipping upgrade.")
             continue
 
         upgrade_map = dict(dep.get("upgrade", {}))
@@ -350,13 +365,12 @@ def cmd_list(args: argparse.Namespace) -> int:
     print("Tracked dependencies (skills.json -> dependencies):")
     for d in deps:
         name = d["name"]
-        check_cmd = d.get("check_cmd", name)
-        present = shutil.which(check_cmd) is not None
+        present, check_label = is_dep_present(d)
         rec = state.get(name, {})
         origin = "hub-installed" if rec.get("installed_by_hub") else ("tracked" if name in state else "untracked")
         status = f"installed ({origin})" if present else "missing"
         req = ", ".join(d.get("required_by", []))
-        print(f"  - {name} (`{check_cmd}`): {status}" + (f"  [for: {req}]" if req else ""))
+        print(f"  - {name} (`{check_label}`): {status}" + (f"  [for: {req}]" if req else ""))
     return 0
 
 

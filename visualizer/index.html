@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>skills-repo Architecture Visualizer</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <div id="offlineBanner" class="offline-banner">
+      Could not load diagram libraries. Connect to the internet and reload to render diagrams.
+    </div>
+
+    <header class="topbar">
+      <div class="brand">
+        <h1>skills-repo Architecture</h1>
+        <span id="repoBadge" class="repo-badge">loading repo map...</span>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Architecture views">
+        <button class="tab-btn active" data-tab="hub">1. Skills Hub &amp; Sync</button>
+        <button class="tab-btn" data-tab="bounce">2. Bounce &amp; Watchdog</button>
+        <button class="tab-btn" data-tab="rex">3. Rex &amp; Subagents</button>
+        <button class="tab-btn" data-tab="sequence">4. Wave Timeline</button>
+      </nav>
+
+      <div class="controls">
+        <div class="segmented" role="group" aria-label="Color theme">
+          <button id="theme-auto" class="active" onclick="setTheme('auto')">Auto</button>
+          <button id="theme-light" onclick="setTheme('light')">Light</button>
+          <button id="theme-dark" onclick="setTheme('dark')">Dark</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="toolbar" id="graphToolbar">
+      <div class="filter-group" id="layerFilters"></div>
+      <div class="canvas-tools">
+        <input type="search" id="searchBox" class="search-input" placeholder="Search nodes or files..." aria-label="Search nodes" />
+        <button class="btn" id="btnZoomIn" title="Zoom in">+</button>
+        <button class="btn" id="btnZoomOut" title="Zoom out">-</button>
+        <button class="btn" id="btnFit" title="Fit diagram">Fit</button>
+        <button class="btn" id="btnReset" title="Clear selection">Reset</button>
+      </div>
+    </div>
+
+    <main class="workspace">
+      <div class="stage">
+        <div id="cy"></div>
+        <div id="mermaidStage" class="mermaid-stage">
+          <div class="mermaid-card">
+            <h2>End-to-End Bounce Wave Lifecycle</h2>
+            <p>Chronological trace of one unattended wave: watchdog launch, live quota gating, Rex pane spawning, 10s live cutoff polling, fallback checkpointing, and dashboard sync.</p>
+            <div id="mermaidContainer"></div>
+          </div>
+        </div>
+        <div id="viewCaption" class="view-caption"></div>
+      </div>
+
+      <aside class="inspector" id="inspector">
+        <div class="inspector-head">
+          <h2 id="inspTitle">Click any node or arrow</h2>
+          <span id="inspLayer" class="layer-pill">overview</span>
+        </div>
+        <div id="inspBody"></div>
+      </aside>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

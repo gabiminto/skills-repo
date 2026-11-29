@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Zero-dependency Progress Update Server for Orchestrator & Bounce Orchestration.
 
-Serves a live auto-refreshing dashboard + JSON API with:
-- Automatic OS dark/light theme sync (plus Auto / Light / Dark toggle)
+Serves a live auto-refreshing minimal two-tone schematic dashboard + JSON API with:
+- Automatic OS dark/light theme sync (Auto / Light / Dark) + bundled SIL OFL fonts
 - Live provider usage limits (Antigravity `agy -p /usage` & CodexBar CLI)
-- Activation timers, hard cutoff countdown, and live end-time editor
-- Auto-recovery / Watchdog status view (watchdog.json + live PID liveness + provider retry backoffs)
+- Hard cutoff countdown, quick bumps, exact end-time editor, and `resume-now` trigger
+- Delayed Requests (sleep-mode inbox): queue instructions while orchestrators sleep,
+  choose `Respond back` or `Mark complete only`, edit/delete unread requests, and
+  view one-way read receipts (visible to user only, never exposed to the model)
+- Auto-recovery / Watchdog status view (watchdog.json + live PID liveness + backoffs)
 - Proper Markdown rendering for message-board.md, handoff.md, and ledger.md
 - Verbose, timestamped CLI telemetry output for Rex panes
 - Private Tailscale Serve HTTPS proxy + Rex port forwarding support
@@ -26,13 +29,25 @@ import socket
 import subprocess
 import threading
 import time
+import uuid
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
-os.environ["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:{Path.home()}/.local/bin:{Path.home()}/.opencode/bin:{os.environ.get('PATH', '')}"
+os.environ["PATH"] = (
+    f"/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:"
+    f"{Path.home()}/.local/bin:{Path.home()}/.opencode/bin:{os.environ.get('PATH', '')}"
+)
 os.environ.setdefault("CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "1")
+
+REPO_FONTS_DIR = Path(__file__).resolve().parents[3] / "fonts"
+FONT_MIME_TYPES = {
+    ".otf": "font/otf",
+    ".ttf": "font/ttf",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+}
 
 USAGE_CACHE: dict = {
     "updated_at": None,
@@ -40,6 +55,7 @@ USAGE_CACHE: dict = {
     "codexbar": {"status": "loading"},
 }
 USAGE_LOCK = threading.Lock()
+REQUESTS_LOCK = threading.Lock()
 SERVER_META: dict = {
     "local_url": None,
     "localhost_url": None,
@@ -58,6 +74,10 @@ def cli_log(tag: str, message: str) -> None:
     print(f"[{ts}] [{tag:<6}] {message}", flush=True)
 
 
+def utc_now_iso() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
 def fmt_duration_short(sec: int | None) -> str:
     if sec is None:
         return "n/a"
@@ -69,7 +89,6 @@ def fmt_duration_short(sec: int | None) -> str:
 
 
 def project_root(run_dir: Path) -> Path:
-    # Bounce runs can live outside the checkout. Read only the project path.
     for line in read_text_safe(run_dir / ".env").splitlines():
         key, _, value = line.partition("=")
         if key.strip() == "BOUNCE_PROJECT_ROOT" and value.strip():
@@ -99,7 +118,8 @@ def timestamp_iso(value: object) -> str:
     if not isinstance(value, str):
         return ""
     try:
-        return dt.datetime.fromisoformat(value).astimezone(dt.timezone.utc).isoformat(timespec="milliseconds")
+        normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+        return dt.datetime.fromisoformat(normalized).astimezone(dt.timezone.utc).isoformat(timespec="milliseconds")
     except (ValueError, OverflowError, OSError):
         return ""
 
@@ -110,7 +130,6 @@ def wave_metrics(run_dir: Path, limit: int, *, newest_first: bool = False) -> li
     if newest_first:
         for wave in records:
             wave["ts_iso"] = timestamp_iso(wave.get("ts"))
-        # Ties keep the last appended record first, even across run restarts.
         records = sorted(
             reversed(records), key=lambda wave: wave["ts_iso"], reverse=True,
         )[:limit]
@@ -175,6 +194,249 @@ def pid_alive(pid: int | None) -> bool:
         return False
 
 
+def read_text_safe(path: Path, max_bytes: int = 32000) -> str:
+    if not path.exists():
+        return ""
+    try:
+        data = path.read_bytes()
+        if len(data) > max_bytes:
+            return "... (truncated)\n" + data[-max_bytes:].decode("utf-8", errors="replace")
+        return data.decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def read_json_safe(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def read_jsonl_safe(path: Path, limit: int | None = 30) -> list[dict]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    if limit is not None:
+        lines = lines[-limit:]
+    rows = []
+    for line in lines:
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            rows.append(value)
+    return rows
+
+
+# ---------------------------------------------------------------------------
+# Delayed Requests / Sleep-Mode Inbox (with one-way read receipts)
+# ---------------------------------------------------------------------------
+
+def _requests_path(run_dir: Path) -> Path:
+    return run_dir / "delayed-requests.json"
+
+
+def _write_json_atomic(path: Path, payload: dict) -> None:
+    tmp = path.with_suffix(f".tmp-{os.getpid()}-{threading.get_ident()}")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_delayed_requests(run_dir: Path) -> list[dict]:
+    with REQUESTS_LOCK:
+        data = read_json_safe(_requests_path(run_dir))
+        items = data.get("requests")
+        return list(items) if isinstance(items, list) else []
+
+
+def _save_delayed_requests_unlocked(run_dir: Path, items: list[dict]) -> None:
+    _write_json_atomic(_requests_path(run_dir), {"version": 1, "requests": items})
+
+
+def render_model_inbox_markdown(items: list[dict], local_url: str | None = None) -> str:
+    """Render ONLY active uncompleted requests for the model — NEVER expose read receipts."""
+    active = [it for it in items if it.get("status") != "completed"]
+    if not active:
+        return ""
+    lines = [
+        "# Pending User Requests",
+        "",
+        "Handle these user requests immediately in this wave before other backlog work.",
+        "",
+    ]
+    for it in active:
+        mode = it.get("response_mode") or "reply"
+        mode_note = (
+            "Respond back with a concise reply when resolving."
+            if mode == "reply"
+            else "Mark complete only (no reply message required)."
+        )
+        lines.append(f"## Request `{it['id']}`")
+        lines.append(f"- **Mode:** `{mode}` — {mode_note}")
+        lines.append(f"- **Instruction:** {it.get('text', '').strip()}")
+        if local_url:
+            if mode == "reply":
+                lines.append(
+                    f"- **Resolve command:** `curl -sS -X POST {local_url}/api/requests/{it['id']}/resolve "
+                    f"-H 'Content-Type: application/json' -d '{{\"response\":\"<your concise reply>\",\"responder\":\"<provider>\"}}'`"
+                )
+            else:
+                lines.append(
+                    f"- **Resolve command:** `curl -sS -X POST {local_url}/api/requests/{it['id']}/resolve "
+                    f"-H 'Content-Type: application/json' -d '{{\"responder\":\"<provider>\"}}'`"
+                )
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _sync_model_inbox_file_unlocked(run_dir: Path, items: list[dict]) -> None:
+    inbox_path = run_dir / "pending-user-requests.md"
+    local_url = SERVER_META.get("localhost_url")
+    if not local_url and (run_dir / "progress-url.txt").is_file():
+        first_line = read_text_safe(run_dir / "progress-url.txt").splitlines()[:1]
+        if first_line:
+            local_url = first_line[0].strip()
+    md = render_model_inbox_markdown(items, local_url=local_url)
+    if md:
+        inbox_path.write_text(md, encoding="utf-8")
+    elif inbox_path.exists():
+        try:
+            inbox_path.unlink()
+        except OSError:
+            pass
+
+
+def create_delayed_request(run_dir: Path, text: str, response_mode: str = "reply") -> dict:
+    cleaned = (text or "").strip()
+    if not cleaned:
+        raise ValueError("Request text cannot be empty")
+    if response_mode not in ("reply", "complete_only"):
+        raise ValueError("response_mode must be 'reply' or 'complete_only'")
+    now = utc_now_iso()
+    item = {
+        "id": f"req_{uuid.uuid4().hex[:8]}",
+        "text": cleaned[:4000],
+        "response_mode": response_mode,
+        "status": "pending",
+        "created_at": now,
+        "updated_at": now,
+        "viewed_at": None,
+        "viewed_by": None,
+        "completed_at": None,
+        "completed_by": None,
+        "response": None,
+    }
+    with REQUESTS_LOCK:
+        data = read_json_safe(_requests_path(run_dir))
+        items = list(data.get("requests") or [])
+        items.insert(0, item)
+        _save_delayed_requests_unlocked(run_dir, items)
+        _sync_model_inbox_file_unlocked(run_dir, items)
+    return item
+
+
+def edit_delayed_request(
+    run_dir: Path,
+    req_id: str,
+    text: str | None = None,
+    response_mode: str | None = None,
+) -> dict:
+    with REQUESTS_LOCK:
+        data = read_json_safe(_requests_path(run_dir))
+        items = list(data.get("requests") or [])
+        target = next((it for it in items if it.get("id") == req_id), None)
+        if target is None:
+            raise KeyError(f"Unknown request id: {req_id}")
+        if target.get("status") != "pending" or target.get("viewed_at") is not None:
+            raise PermissionError("Cannot edit a request after it has been viewed by the orchestrator")
+        if text is not None:
+            cleaned = text.strip()
+            if not cleaned:
+                raise ValueError("Request text cannot be empty")
+            target["text"] = cleaned[:4000]
+        if response_mode is not None:
+            if response_mode not in ("reply", "complete_only"):
+                raise ValueError("response_mode must be 'reply' or 'complete_only'")
+            target["response_mode"] = response_mode
+        target["updated_at"] = utc_now_iso()
+        _save_delayed_requests_unlocked(run_dir, items)
+        _sync_model_inbox_file_unlocked(run_dir, items)
+        return dict(target)
+
+
+def delete_delayed_request(run_dir: Path, req_id: str) -> dict:
+    with REQUESTS_LOCK:
+        data = read_json_safe(_requests_path(run_dir))
+        items = list(data.get("requests") or [])
+        idx = next((i for i, it in enumerate(items) if it.get("id") == req_id), None)
+        if idx is None:
+            raise KeyError(f"Unknown request id: {req_id}")
+        target = items[idx]
+        if target.get("status") != "pending" or target.get("viewed_at") is not None:
+            raise PermissionError("Cannot delete a request after it has been viewed by the orchestrator")
+        removed = items.pop(idx)
+        _save_delayed_requests_unlocked(run_dir, items)
+        _sync_model_inbox_file_unlocked(run_dir, items)
+        return removed
+
+
+def mark_requests_viewed(run_dir: Path, viewer: str) -> list[dict]:
+    """Record one-way read receipts for pending requests when an orchestrator wakes up."""
+    now = utc_now_iso()
+    with REQUESTS_LOCK:
+        data = read_json_safe(_requests_path(run_dir))
+        items = list(data.get("requests") or [])
+        changed = False
+        for it in items:
+            if it.get("status") == "pending" and it.get("viewed_at") is None:
+                it["status"] = "viewed"
+                it["viewed_at"] = now
+                it["viewed_by"] = viewer
+                changed = True
+        if changed:
+            _save_delayed_requests_unlocked(run_dir, items)
+        _sync_model_inbox_file_unlocked(run_dir, items)
+        return [dict(it) for it in items if it.get("status") != "completed"]
+
+
+def resolve_delayed_request(
+    run_dir: Path,
+    req_id: str,
+    response: str | None = None,
+    responder: str | None = None,
+) -> dict:
+    now = utc_now_iso()
+    with REQUESTS_LOCK:
+        data = read_json_safe(_requests_path(run_dir))
+        items = list(data.get("requests") or [])
+        target = next((it for it in items if it.get("id") == req_id), None)
+        if target is None:
+            raise KeyError(f"Unknown request id: {req_id}")
+        if target.get("viewed_at") is None:
+            target["viewed_at"] = now
+            target["viewed_by"] = responder or "orchestrator"
+        target["status"] = "completed"
+        target["completed_at"] = now
+        target["completed_by"] = responder or target.get("viewed_by") or "orchestrator"
+        if target.get("response_mode") == "reply":
+            target["response"] = (response or "").strip()[:4000] or "Completed."
+        else:
+            target["response"] = None
+        target["updated_at"] = now
+        _save_delayed_requests_unlocked(run_dir, items)
+        _sync_model_inbox_file_unlocked(run_dir, items)
+        return dict(target)
+
+
+# ---------------------------------------------------------------------------
+# Quota Polling & Watchdog State
+# ---------------------------------------------------------------------------
+
 def summarize_usage(agy_data: dict, cb_data: dict) -> str:
     parts: list[str] = []
     if agy_data.get("status") == "ok" and isinstance(agy_data.get("groups"), list):
@@ -197,52 +459,16 @@ def summarize_usage(agy_data: dict, cb_data: dict) -> str:
             p_rem = (p.get("primary") or {}).get("remaining")
             s_rem = (p.get("secondary") or {}).get("remaining")
             if p_rem is not None or s_rem is not None:
-                snaps.append(f"{p.get('provider', 'provider')} 5h={p_rem if p_rem is not None else '?'}% 7d={s_rem if s_rem is not None else '?'}%")
+                snaps.append(
+                    f"{p.get('provider', 'provider')} 5h={p_rem if p_rem is not None else '?'}% "
+                    f"7d={s_rem if s_rem is not None else '?'}%"
+                )
         parts.append("CodexBar: " + (", ".join(snaps) if snaps else "ok (no limits)"))
     else:
         reason = f" ({cb_data['reason']})" if cb_data.get("reason") else ""
         parts.append(f"CodexBar: {cb_data.get('status', 'n/a')}{reason}")
 
     return " | ".join(parts)
-
-
-def read_text_safe(path: Path, max_bytes: int = 32000) -> str:
-    if not path.exists():
-        return ""
-    try:
-        data = path.read_bytes()
-        if len(data) > max_bytes:
-            return "... (truncated)\n" + data[-max_bytes:].decode("utf-8", errors="replace")
-        return data.decode("utf-8", errors="replace")
-    except OSError:
-        return ""
-
-
-def read_json_safe(path: Path) -> dict:
-    if not path.exists():
-        return {}
-    try:
-        return json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
-
-
-def read_jsonl_safe(path: Path, limit: int | None = 30) -> list[dict]:
-    try:
-        lines = path.read_text().splitlines()
-    except OSError:
-        return []
-    if limit is not None:
-        lines = lines[-limit:]
-    rows = []
-    for line in lines:
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            rows.append(value)
-    return rows
 
 
 def _parse_codexbar_window(win: dict | None) -> dict | None:
@@ -258,12 +484,11 @@ def _parse_codexbar_window(win: dict | None) -> dict | None:
 
 
 def poll_usage_once() -> None:
-    """Refresh Antigravity and CodexBar live quota snapshots without blocking HTTP."""
     agy_data: dict = {"status": "unavailable"}
     try:
         raw = subprocess.check_output(
             ["agy", "-p", "/usage", "--output-format", "json", "--print-timeout", "18s"],
-            stderr=subprocess.DEVNULL, text=True, timeout=22
+            stderr=subprocess.DEVNULL, text=True, timeout=22,
         )
         parsed = json.loads(raw)
         groups = parsed if isinstance(parsed, list) else parsed.get("command", {}).get("data", {}).get("groups", parsed)
@@ -277,7 +502,7 @@ def poll_usage_once() -> None:
     try:
         raw = subprocess.check_output(
             ["codexbar", "usage", "--format", "json"],
-            stderr=subprocess.DEVNULL, text=True, timeout=25
+            stderr=subprocess.DEVNULL, text=True, timeout=25,
         )
         parsed = json.loads(raw)
         items = parsed if isinstance(parsed, list) else [parsed]
@@ -338,7 +563,6 @@ def get_watchdog_info(run_dir: Path, status: dict) -> dict:
 
 
 def state_watcher_loop(run_dir: Path, interval_s: int = 5) -> None:
-    """Watch status.json, watchdog.json, metrics.jsonl, and run flags for CLI logs."""
     last_state_sig: tuple | None = None
     last_wd_sig: tuple | None = None
     seen_waves = {wave_key(w) for w in read_jsonl_safe(run_dir / "metrics.jsonl", limit=200)}
@@ -385,7 +609,7 @@ def state_watcher_loop(run_dir: Path, interval_s: int = 5) -> None:
                 "wave",
                 f"#{w.get('wave')} {w.get('provider')} [{w.get('mode')}] "
                 f"result={outcome} progress={prog} duration={w.get('duration_s')}s "
-                f"head={w.get('head', 'n/a')} {w['commit_subject']}".rstrip()
+                f"head={w.get('head', 'n/a')} {w['commit_subject']}".rstrip(),
             )
         if metrics:
             seen_waves = {wave_key(w) for w in metrics}
@@ -411,7 +635,7 @@ def get_cutoff_info(run_dir: Path) -> dict:
     cutoff_path = run_dir / "cutoff"
     if not cutoff_path.exists():
         return {"exists": False, "cutoff": None, "remaining_seconds": None}
-    raw = cutoff_path.read_text().strip()
+    raw = cutoff_path.read_text(encoding="utf-8").strip()
     try:
         target = dt.datetime.fromisoformat(raw)
         rem = int(target.timestamp() - dt.datetime.now().timestamp())
@@ -439,7 +663,7 @@ def update_cutoff(run_dir: Path, new_cutoff_iso: str | None = None, delta_minute
         base = now
         if cutoff_path.exists():
             try:
-                base = dt.datetime.fromisoformat(cutoff_path.read_text().strip())
+                base = dt.datetime.fromisoformat(cutoff_path.read_text(encoding="utf-8").strip())
             except ValueError:
                 base = now
         target = base + dt.timedelta(minutes=delta_minutes)
@@ -447,11 +671,11 @@ def update_cutoff(run_dir: Path, new_cutoff_iso: str | None = None, delta_minute
         raise ValueError("Provide cutoff or delta_minutes")
 
     formatted = target.strftime("%Y-%m-%d %H:%M:%S")
-    cutoff_path.write_text(formatted + "\n")
+    cutoff_path.write_text(formatted + "\n", encoding="utf-8")
 
     log_path = run_dir / "supervisor.log"
     try:
-        with log_path.open("a") as f:
+        with log_path.open("a", encoding="utf-8") as f:
             f.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} Cutoff updated via progress server -> {formatted}\n")
     except OSError:
         pass
@@ -473,7 +697,7 @@ def build_state_payload(run_dir: Path) -> dict:
         name: timestamp_iso(value) for name, value in watchdog["retry_until"].items()
     }
     return {
-        "now": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "now": utc_now_iso(),
         "run_id": run_dir.name,
         "run_dir": str(run_dir),
         "localhost_url": SERVER_META.get("localhost_url"),
@@ -484,6 +708,7 @@ def build_state_payload(run_dir: Path) -> dict:
         "watchdog": watchdog,
         "metrics": metrics,
         "usage": usage_copy,
+        "delayed_requests": load_delayed_requests(run_dir),
         "complete": (run_dir / "complete").exists(),
         "handoff_requested": (run_dir / "handoff-requested").exists(),
         "resume_now": (run_dir / "resume-now").exists(),
@@ -499,78 +724,71 @@ DASHBOARD_HTML = r"""<!doctype html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)" />
-<meta name="theme-color" content="#0b0f14" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#efeae0" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#111315" media="(prefers-color-scheme: dark)" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <title>Orchestrator Progress</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
 <style>
+  /* Bundled SIL OFL fonts served locally by progress-server.py */
+  @font-face { font-family: 'Funnel Display'; src: url('/fonts/funnel-display/FunnelDisplay[wght].ttf') format('truetype'); font-weight: 300 800; font-display: swap; }
+  @font-face { font-family: 'Redaction 0'; src: url('/fonts/redaction/Redaction-Regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Redaction 10'; src: url('/fonts/redaction/Redaction10-Regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Redaction 20'; src: url('/fonts/redaction/Redaction20-Regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Redaction 35'; src: url('/fonts/redaction/Redaction35-Regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Redaction 50'; src: url('/fonts/redaction/Redaction50-Regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Departure Mono'; src: url('/fonts/departure-mono/DepartureMono-Regular.woff2') format('woff2'), url('/fonts/departure-mono/DepartureMono-Regular.otf') format('opentype'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Geist Pixel'; src: url('/fonts/geist-pixel/GeistPixel-Square.otf') format('opentype'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Geist Mono'; src: url('/fonts/geist-mono/GeistMono[wght].ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: 'Inter'; src: url('/fonts/inter/Inter[opsz,wght].ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
+
   :root {
     color-scheme: light dark;
-    --bg: #f6f7f9;
-    --surface: #ffffff;
-    --surface-inset: #eef1f5;
-    --border: rgba(15, 23, 42, 0.11);
-    --border-strong: rgba(15, 23, 42, 0.22);
-    --text: #111827;
-    --muted: #526071;
-    --accent: #1d4ed8;
-    --accent-soft: rgba(29, 78, 216, 0.09);
-    --ok: #047857;
-    --ok-soft: rgba(4, 120, 87, 0.10);
-    --warn: #b45309;
-    --warn-soft: rgba(180, 83, 9, 0.11);
-    --err: #b91c1c;
-    --err-soft: rgba(185, 28, 28, 0.10);
+    /* Paper two-tone matte light ground */
+    --bg: #efeae0;
+    --bg-elev: #e7e1d4;
+    --ink: #16181a;
+    --muted: rgba(22, 24, 26, 0.58);
+    --hairline: rgba(22, 24, 26, 0.22);
+    --hairline-soft: rgba(22, 24, 26, 0.11);
+    --accent: #c93b1d;
+    --ok: #1d6f4e;
+    --warn: #a65b00;
+    --err: #b42318;
 
-    --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-
-    --text-heading: 1.0625rem;
-    --text-body: 0.9375rem;
-    --text-sm: 0.8125rem;
+    --font-display: 'Funnel Display', -apple-system, sans-serif;
+    --display-track: -0.07em;
+    --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-pixel: 'Departure Mono', 'Geist Pixel', 'Geist Mono', monospace;
+    --font-mono: 'Geist Mono', 'Departure Mono', ui-monospace, monospace;
   }
 
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --bg: #0b0f14;
-      --surface: #121821;
-      --surface-inset: #0e131b;
-      --border: rgba(226, 232, 240, 0.11);
-      --border-strong: rgba(226, 232, 240, 0.24);
-      --text: #eef2f6;
-      --muted: #93a1b5;
-      --accent: #60a5fa;
-      --accent-soft: rgba(96, 165, 250, 0.14);
-      --ok: #34d399;
-      --ok-soft: rgba(52, 211, 153, 0.14);
-      --warn: #fbbf24;
-      --warn-soft: rgba(251, 191, 36, 0.14);
-      --err: #f87171;
-      --err-soft: rgba(248, 113, 113, 0.14);
+      --bg: #111315;
+      --bg-elev: #16191c;
+      --ink: #ece7dc;
+      --muted: rgba(236, 231, 220, 0.56);
+      --hairline: rgba(236, 231, 220, 0.22);
+      --hairline-soft: rgba(236, 231, 220, 0.11);
+      --accent: #e86a2c;
+      --ok: #5ec99a;
+      --warn: #e9b44c;
+      --err: #ee6c62;
     }
   }
 
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #0b0f14;
-    --surface: #121821;
-    --surface-inset: #0e131b;
-    --border: rgba(226, 232, 240, 0.11);
-    --border-strong: rgba(226, 232, 240, 0.24);
-    --text: #eef2f6;
-    --muted: #93a1b5;
-    --accent: #60a5fa;
-    --accent-soft: rgba(96, 165, 250, 0.14);
-    --ok: #34d399;
-    --ok-soft: rgba(52, 211, 153, 0.14);
-    --warn: #fbbf24;
-    --warn-soft: rgba(251, 191, 36, 0.14);
-    --err: #f87171;
-    --err-soft: rgba(248, 113, 113, 0.14);
+    --bg: #111315;
+    --bg-elev: #16191c;
+    --ink: #ece7dc;
+    --muted: rgba(236, 231, 220, 0.56);
+    --hairline: rgba(236, 231, 220, 0.22);
+    --hairline-soft: rgba(236, 231, 220, 0.11);
+    --accent: #e86a2c;
+    --ok: #5ec99a;
+    --warn: #e9b44c;
+    --err: #ee6c62;
   }
 
   :root[data-theme="light"] {
@@ -579,127 +797,175 @@ DASHBOARD_HTML = r"""<!doctype html>
 
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; min-height: 100%; -webkit-text-size-adjust: 100%; overflow-x: clip; }
-  button, input, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  button, input, textarea, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 
   body {
     background: var(--bg);
-    color: var(--text);
-    font-family: var(--font-sans);
-    font-size: var(--text-body);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 14px;
     line-height: 1.55;
     font-variant-numeric: tabular-nums;
     -webkit-font-smoothing: antialiased;
-    transition: background-color 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  /* Subtle analog film grain (3.5% opacity, pointer-events-none) */
+  .grain {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 60;
+    opacity: 0.035;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
   .wrap {
     max-width: 1360px;
     margin: 0 auto;
-    padding: 0 max(24px, env(safe-area-inset-right)) max(56px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
+    padding: 0 max(26px, env(safe-area-inset-right)) max(56px, env(safe-area-inset-bottom)) max(26px, env(safe-area-inset-left));
   }
 
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .pixel { font-family: var(--font-pixel); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+
+  /* Sticky Two-Tone Header */
   .topbar {
     position: sticky;
     top: 0;
-    z-index: 20;
+    z-index: 30;
+    background: var(--bg);
+    border-bottom: 1px solid var(--hairline);
+    padding: 16px 0;
+    margin-bottom: 24px;
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 16px;
-    padding: 18px 0;
-    margin-bottom: 24px;
-    background: var(--bg);
-    border-bottom: 1px solid var(--border);
-  }
-  .brand-block {
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
     gap: 14px;
+  }
+  .brand-col {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
   }
   h1 {
     margin: 0;
-    font-size: clamp(1.375rem, 2.2vw, 1.75rem);
-    font-weight: 700;
-    letter-spacing: -0.025em;
-    line-height: 1.15;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: clamp(1.55rem, 2.5vw, 2.1rem);
+    letter-spacing: var(--display-track);
+    line-height: 1.05;
   }
-  .run-meta {
-    font-size: var(--text-sm);
+  .run-path {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
     color: var(--muted);
+    overflow-wrap: anywhere;
   }
+  .ext-link {
+    font-family: var(--font-pixel);
+    font-size: 11px;
+    color: var(--accent);
+    text-decoration: none;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .ext-link:hover { border-color: var(--accent); }
+
   .nav-controls {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
   }
-  .ext-link {
-    font-size: var(--text-sm);
-    color: var(--accent);
-    text-decoration: none;
-    font-weight: 500;
-  }
-  .ext-link:hover { text-decoration: underline; }
 
-  .segmented {
+  .seg {
     display: inline-flex;
-    align-items: center;
-    background: var(--surface-inset);
-    border: 1px solid var(--border);
-    border-radius: 7px;
+    border: 1px solid var(--hairline);
     padding: 2px;
+    gap: 2px;
   }
-  .segmented button {
+  .seg button {
     appearance: none;
     border: none;
     background: transparent;
     color: var(--muted);
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    font-weight: 500;
-    padding: 5px 11px;
-    border-radius: 5px;
+    font-family: var(--font-pixel);
+    font-size: 11px;
+    padding: 6px 10px;
     cursor: pointer;
-    transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    min-height: 32px;
+    transition: background-color 140ms ease, color 140ms ease;
   }
-  .segmented button:hover { color: var(--text); }
-  .segmented button.active {
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  .seg button:hover { color: var(--ink); }
+  .seg button.active {
+    background: var(--ink);
+    color: var(--bg);
   }
 
   .btn {
     appearance: none;
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    font-weight: 600;
-    padding: 7px 14px;
-    border-radius: 7px;
-    border: 1px solid var(--border-strong);
-    background: var(--surface);
-    color: var(--text);
+    border: 1px solid var(--hairline);
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-pixel);
+    font-size: 11px;
+    padding: 8px 13px;
     cursor: pointer;
-    transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
   }
-  .btn:hover { border-color: var(--accent); }
-  .btn-primary {
-    background: var(--accent);
+  .btn:hover { border-color: var(--ink); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-solid {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--bg);
+  }
+  .btn-solid:hover { opacity: 0.88; }
+  .btn-accent {
     border-color: var(--accent);
-    color: #ffffff;
+    color: var(--accent);
   }
-  :root[data-theme="dark"] .btn-primary { color: #08101c; }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) .btn-primary { color: #08101c; }
+  .btn-accent:hover {
+    background: var(--accent);
+    color: var(--bg);
   }
-  .btn-primary:hover { opacity: 0.92; }
+  .btn-sm {
+    min-height: 30px;
+    padding: 4px 9px;
+    font-size: 10.5px;
+  }
 
+  .pip {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .pip.ok { background: var(--ok); }
+  .pip.warn { background: var(--warn); }
+  .pip.err { background: var(--err); }
+
+  /* Hairline Schematic Grid (no puffy rounded SaaS cards) */
   .grid {
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
-    gap: 20px;
+    gap: 24px;
   }
   .span-7 { grid-column: span 7; }
   .span-5 { grid-column: span 5; }
@@ -709,57 +975,101 @@ DASHBOARD_HTML = r"""<!doctype html>
     .span-7, .span-5, .span-6 { grid-column: span 12; }
   }
 
-  .section {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 10px;
+  .panel {
+    border: 1px solid var(--hairline);
+    background: var(--bg-elev);
     padding: 20px 22px;
   }
-  .section-head {
+  .panel-head {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
     flex-wrap: wrap;
     gap: 10px;
+    padding-bottom: 12px;
     margin-bottom: 16px;
+    border-bottom: 1px solid var(--hairline-soft);
+  }
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-pixel);
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .reg {
+    display: inline-grid;
+    place-items: center;
+    width: 14px;
+    height: 14px;
+    border: 1px solid var(--hairline);
+    font-size: 9px;
+    color: var(--ink);
   }
   h2 {
     margin: 0;
-    font-size: var(--text-heading);
-    font-weight: 600;
-    letter-spacing: -0.015em;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.35rem;
+    letter-spacing: var(--display-track);
+    line-height: 1.1;
   }
-  .muted { color: var(--muted); font-size: var(--text-sm); }
 
-  .countdown-row {
+  /* Live Run Health / Diegetic Redaction State Readout (capped at Redaction 50) */
+  .health-banner {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: baseline;
-    gap: 16px;
+    gap: 14px;
     padding-bottom: 16px;
     margin-bottom: 16px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--hairline-soft);
   }
-  .countdown-num {
+  .countdown-val {
+    font-family: var(--font-mono);
     font-size: clamp(1.75rem, 3vw, 2.35rem);
-    font-weight: 700;
+    font-weight: 600;
     letter-spacing: -0.03em;
-    line-height: 1.1;
+    line-height: 1.05;
   }
-  .countdown-num.expired { color: var(--err); }
+  .countdown-val.expired { color: var(--err); }
+  .state-readout {
+    font-family: 'Redaction 0', serif;
+    font-size: 1.25rem;
+    line-height: 1.15;
+    color: var(--ink);
+  }
 
-  .meta-strip {
+  .kv-strip {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 14px 20px;
-    padding-bottom: 18px;
-    margin-bottom: 18px;
-    border-bottom: 1px solid var(--border);
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 14px 18px;
+    padding-bottom: 16px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid var(--hairline-soft);
   }
-  .meta-label { font-size: var(--text-sm); color: var(--muted); }
-  .meta-val { font-size: var(--text-body); font-weight: 600; margin-top: 2px; }
-  .mono { font-family: var(--font-mono); font-size: var(--text-sm); }
+  .kv-k {
+    font-family: var(--font-pixel);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .kv-v {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 500;
+    margin-top: 3px;
+    overflow-wrap: anywhere;
+  }
+  .kv-v.ok { color: var(--ok); }
+  .kv-v.warn { color: var(--warn); }
+  .kv-v.err { color: var(--err); }
 
   .control-bar {
     display: flex;
@@ -768,87 +1078,187 @@ DASHBOARD_HTML = r"""<!doctype html>
     align-items: center;
   }
   input[type=datetime-local] {
-    font-family: var(--font-sans);
-    font-size: var(--text-sm);
-    background: var(--surface-inset);
-    color: var(--text);
-    border: 1px solid var(--border-strong);
-    border-radius: 7px;
-    padding: 6px 10px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    background: var(--bg);
+    color: var(--ink);
+    border: 1px solid var(--hairline);
+    padding: 7px 10px;
+    min-height: 36px;
   }
   .feedback {
     margin-top: 10px;
-    font-size: var(--text-sm);
+    font-family: var(--font-pixel);
+    font-size: 11px;
     color: var(--ok);
-    min-height: 20px;
+    min-height: 18px;
   }
 
+  /* Quota Meters */
   .quota-item { margin-bottom: 15px; }
   .quota-item:last-child { margin-bottom: 0; }
   .quota-line {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    gap: 12px;
+    gap: 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
     margin-bottom: 6px;
-    font-size: var(--text-sm);
   }
-  .quota-val { font-weight: 600; }
   .quota-val.ok { color: var(--ok); }
   .quota-val.warn { color: var(--warn); }
   .quota-val.err { color: var(--err); }
   .track {
-    height: 7px;
-    border-radius: 999px;
-    background: var(--surface-inset);
+    height: 6px;
+    background: var(--bg);
+    border: 1px solid var(--hairline-soft);
     overflow: hidden;
   }
-  .fill {
-    height: 100%;
-    border-radius: 999px;
-    transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
+  .fill { height: 100%; transition: width 220ms ease; }
   .fill.ok { background: var(--ok); }
   .fill.warn { background: var(--warn); }
   .fill.err { background: var(--err); }
 
-  .recovery-grid {
+  /* Delayed Requests / Sleep-Mode Inbox */
+  .inbox-layout {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-    gap: 14px 22px;
+    grid-template-columns: 1fr 1.35fr;
+    gap: 24px;
+    align-items: start;
   }
-  .state-text { font-weight: 600; }
-  .state-text.ok { color: var(--ok); }
-  .state-text.warn { color: var(--warn); }
-  .state-text.err { color: var(--err); }
+  @media (max-width: 960px) {
+    .inbox-layout { grid-template-columns: 1fr; }
+  }
+  .composer {
+    display: grid;
+    gap: 12px;
+  }
+  .composer textarea, .edit-textarea {
+    width: 100%;
+    min-height: 98px;
+    resize: vertical;
+    background: var(--bg);
+    color: var(--ink);
+    border: 1px solid var(--hairline);
+    padding: 11px 12px;
+    font-family: var(--font-body);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .composer textarea:focus, .edit-textarea:focus, input[type=datetime-local]:focus {
+    outline: 1px solid var(--accent);
+    border-color: var(--accent);
+  }
+  .composer-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  .sleep-hint {
+    font-family: var(--font-pixel);
+    font-size: 10.5px;
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
 
-  .backoff-list {
-    margin-top: 14px;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
-    font-size: var(--text-sm);
+  .req-list {
+    display: grid;
+    border-top: 1px solid var(--hairline);
+  }
+  .req-item {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--hairline-soft);
+    display: grid;
+    gap: 8px;
+  }
+  .req-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-pixel);
+    font-size: 10.5px;
+  }
+  .req-tags {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .tag {
+    border: 1px solid var(--hairline);
+    padding: 2px 7px;
+    font-family: var(--font-pixel);
+    font-size: 10px;
+    letter-spacing: 0.04em;
     color: var(--muted);
   }
+  .tag.mode-reply { border-color: var(--accent); color: var(--accent); }
+  .tag.receipt-unread { color: var(--muted); }
+  .tag.receipt-read { border-color: var(--warn); color: var(--warn); }
+  .tag.receipt-done { border-color: var(--ok); color: var(--ok); }
 
+  .req-body {
+    font-size: 14px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .req-reply {
+    border-left: 2px solid var(--ok);
+    background: var(--bg);
+    padding: 9px 12px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .req-reply-head {
+    font-family: var(--font-pixel);
+    font-size: 10px;
+    color: var(--ok);
+    margin-bottom: 4px;
+    letter-spacing: 0.05em;
+  }
+  .req-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* Tables & Wave List */
   .table-wrap { overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+  table { width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: 12px; }
   th, td {
     text-align: left;
     padding: 9px 10px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid var(--hairline-soft);
+    vertical-align: top;
   }
-  th { color: var(--muted); font-weight: 600; }
+  th {
+    font-family: var(--font-pixel);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    border-bottom: 1px solid var(--hairline);
+    font-weight: 400;
+  }
   tbody tr:last-child td { border-bottom: none; }
-  .cell-status {
+  .cell-badge {
     display: inline-block;
-    padding: 2px 8px;
-    border-radius: 5px;
-    font-weight: 600;
-    font-size: var(--text-sm);
+    padding: 2px 7px;
+    border: 1px solid var(--hairline);
+    font-family: var(--font-pixel);
+    font-size: 10px;
   }
-  .cell-status.ok { background: var(--ok-soft); color: var(--ok); }
-  .cell-status.err { background: var(--err-soft); color: var(--err); }
-  .cell-status.neutral { background: var(--surface-inset); color: var(--muted); }
+  .cell-badge.ok { border-color: var(--ok); color: var(--ok); }
+  .cell-badge.err { border-color: var(--err); color: var(--err); }
   .waves-table td { overflow-wrap: anywhere; }
   .waves-table td:nth-child(4), .waves-table td:nth-child(7) { white-space: nowrap; }
   .wave-list { display: none; }
@@ -856,164 +1266,106 @@ DASHBOARD_HTML = r"""<!doctype html>
   @media (max-width: 760px) {
     .waves-desktop { display: none; }
     .wave-list { display: block; margin: 0; padding: 0; list-style: none; }
-    .wave-list li + li { border-top: 1px solid var(--border); }
+    .wave-list li + li { border-top: 1px solid var(--hairline-soft); }
     .wave-list li { padding: 12px 0; overflow-wrap: anywhere; }
-    .wave-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-    .wave-heading time { color: var(--muted); font-size: var(--text-sm); }
+    .wave-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-family: var(--font-mono); font-size: 12.5px; }
+    .wave-heading time { color: var(--muted); font-size: 11.5px; }
     .wave-details {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 6px 12px;
       margin: 8px 0 0;
-      font-size: var(--text-sm);
+      font-family: var(--font-mono);
+      font-size: 12px;
     }
-    .wave-details dt { color: var(--muted); }
+    .wave-details dt { color: var(--muted); font-family: var(--font-pixel); font-size: 9.5px; text-transform: uppercase; }
     .wave-details dd { margin: 0; }
     .wave-details .wave-commit { grid-column: 1 / -1; }
   }
 
+  /* Markdown & Log Viewers */
   .doc-viewer {
-    background: var(--surface-inset);
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    background: var(--bg);
+    border: 1px solid var(--hairline-soft);
     padding: 16px 18px;
-    max-height: 420px;
+    max-height: 430px;
     overflow: auto;
-    font-size: var(--text-body);
+    font-size: 13.5px;
     line-height: 1.6;
   }
   .doc-viewer > :first-child { margin-top: 0; }
   .doc-viewer > :last-child { margin-bottom: 0; }
   .doc-viewer h1, .doc-viewer h2, .doc-viewer h3, .doc-viewer h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.04em;
     margin: 1.1em 0 0.45em;
-    font-size: var(--text-heading);
+    font-size: 1.1rem;
     font-weight: 600;
-    letter-spacing: -0.015em;
   }
-  .doc-viewer p { margin: 0 0 0.75em; max-width: 65ch; }
-  .doc-viewer ul, .doc-viewer ol { margin: 0 0 0.8em; padding-left: 1.35em; max-width: 65ch; }
+  .doc-viewer p { margin: 0 0 0.75em; max-width: 66ch; }
+  .doc-viewer ul, .doc-viewer ol { margin: 0 0 0.8em; padding-left: 1.35em; max-width: 66ch; }
   .doc-viewer li { margin: 0.25em 0; }
   .doc-viewer blockquote {
     margin: 0.8em 0;
     padding: 4px 0 4px 14px;
-    border-left: 3px solid var(--border-strong);
+    border-left: 2px solid var(--hairline);
     color: var(--muted);
   }
-  .doc-viewer hr { border: none; border-top: 1px solid var(--border); margin: 1em 0; }
+  .doc-viewer hr { border: none; border-top: 1px solid var(--hairline-soft); margin: 1em 0; }
   .doc-viewer code {
     font-family: var(--font-mono);
-    font-size: var(--text-sm);
-    background: var(--surface);
-    border: 1px solid var(--border);
+    font-size: 12px;
+    background: var(--bg-elev);
+    border: 1px solid var(--hairline-soft);
     padding: 1px 5px;
-    border-radius: 4px;
   }
   .doc-viewer pre {
     margin: 0.8em 0;
     padding: 12px 14px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 6px;
+    background: var(--bg-elev);
+    border: 1px solid var(--hairline-soft);
     overflow-x: auto;
   }
-  .doc-viewer pre code {
-    background: transparent;
-    border: none;
-    padding: 0;
-  }
-  .doc-viewer table {
-    margin: 0.8em 0;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-  }
+  .doc-viewer pre code { background: transparent; border: none; padding: 0; }
   .doc-viewer a { color: var(--accent); text-decoration: none; }
   .doc-viewer a:hover { text-decoration: underline; }
 
   pre.log-viewer {
     margin: 0;
-    background: var(--surface-inset);
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    background: var(--bg);
+    border: 1px solid var(--hairline-soft);
     padding: 14px 16px;
-    max-height: 420px;
+    max-height: 430px;
     overflow: auto;
     -webkit-overflow-scrolling: touch;
     font-family: var(--font-mono);
-    font-size: var(--text-sm);
+    font-size: 12px;
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
-  /* Mobile layout tuned for iPhone 15 Pro (393px) on Safari & Lens */
+  .backoff-box {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--hairline-soft);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--muted);
+  }
+
   @media (max-width: 640px) {
     .wrap {
       padding: 0 max(14px, env(safe-area-inset-right)) max(40px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
     }
-    .topbar {
-      padding: max(12px, env(safe-area-inset-top)) 0 12px;
-      margin-bottom: 16px;
-      gap: 10px;
-    }
-    .brand-block {
-      width: 100%;
-      gap: 4px 10px;
-    }
-    .run-meta {
-      width: 100%;
-      overflow-wrap: anywhere;
-    }
-    .nav-controls {
-      width: 100%;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .grid { gap: 14px; }
-    .section { padding: 16px; border-radius: 10px; }
-    .section-head { margin-bottom: 12px; }
-    .countdown-row {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 10px;
-    }
-    .countdown-row > div:last-child { text-align: left !important; }
-    .meta-strip, .recovery-grid {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px 14px;
-    }
-    .control-bar {
-      flex-direction: column;
-      align-items: stretch;
-      gap: 10px;
-    }
-    .control-bar .segmented, #leftTabs {
-      width: 100%;
-      display: grid;
-      grid-auto-flow: column;
-      grid-auto-columns: 1fr;
-    }
-    .segmented button {
-      min-height: 40px;
-      padding: 8px 6px;
-      text-align: center;
-    }
-    .btn {
-      min-height: 44px;
-      padding: 10px 14px;
-    }
-    input[type=datetime-local] {
-      width: 100%;
-      font-size: 16px;
-      min-height: 44px;
-      padding: 8px 12px;
-    }
-    .doc-viewer, pre.log-viewer {
-      max-height: 58dvh;
-      padding: 14px;
-      -webkit-overflow-scrolling: touch;
-      overflow-wrap: anywhere;
-    }
+    .topbar { padding: max(12px, env(safe-area-inset-top)) 0 12px; margin-bottom: 16px; }
+    .grid { gap: 16px; }
+    .panel { padding: 16px; }
+    .control-bar { flex-direction: column; align-items: stretch; }
+    .control-bar .seg, #leftTabs { width: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+    .seg button, .btn { min-height: 44px; }
+    input[type=datetime-local], .composer textarea, .edit-textarea { font-size: 16px; width: 100%; min-height: 44px; }
+    .doc-viewer, pre.log-viewer { max-height: 58dvh; }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -1022,78 +1374,132 @@ DASHBOARD_HTML = r"""<!doctype html>
 </style>
 </head>
 <body>
+<div class="grain" aria-hidden="true"></div>
 <div class="wrap">
   <header class="topbar">
-    <div class="brand-block">
-      <h1 id="title">Orchestrator progress</h1>
-      <span class="run-meta" id="subtitle">Connecting</span>
-      <a id="tsLink" class="ext-link" style="display:none;" target="_blank" rel="noopener">Tailscale HTTPS</a>
+    <div class="brand-col">
+      <div class="brand-row">
+        <h1 id="title">Orchestrator progress</h1>
+        <a id="tsLink" class="ext-link" style="display:none;" target="_blank" rel="noopener">Tailscale HTTPS</a>
+      </div>
+      <span class="run-path" id="subtitle">Connecting...</span>
     </div>
     <div class="nav-controls">
-      <div class="segmented" role="group" aria-label="Color theme">
+      <div class="seg" role="group" aria-label="Color theme">
         <button id="theme-auto" class="active" onclick="setTheme('auto')">Auto</button>
-        <button id="theme-light" onclick="setTheme('light')">Light</button>
-        <button id="theme-dark" onclick="setTheme('dark')">Dark</button>
+        <button id="theme-light" onclick="setTheme('light')">Paper</button>
+        <button id="theme-dark" onclick="setTheme('dark')">Ash</button>
       </div>
       <button class="btn" onclick="refreshUsage()">Refresh quotas</button>
     </div>
   </header>
 
   <main class="grid">
-    <section class="section span-7">
-      <div class="section-head">
-        <h2>Schedule and end time</h2>
-        <span class="muted" id="runStateLabel">Loading</span>
+    <!-- 01: SCHEDULE & HARD CUTOFF -->
+    <section class="panel span-7">
+      <div class="panel-head">
+        <div>
+          <div class="eyebrow"><span class="reg">×</span> 01 · SCHEDULE &amp; RUN HEALTH</div>
+          <h2>Schedule and end time</h2>
+        </div>
+        <span class="pixel muted" id="syncStamp" style="font-size:10.5px;">Syncing...</span>
       </div>
 
-      <div class="countdown-row">
+      <div class="health-banner">
         <div>
-          <div class="meta-label">Time remaining until cutoff</div>
-          <div class="countdown-num" id="countdownVal">--</div>
+          <div class="kv-k">Time remaining until cutoff</div>
+          <div class="countdown-val" id="countdownVal">--</div>
         </div>
         <div style="text-align:right;">
-          <div class="meta-label">Hard cutoff</div>
-          <div class="meta-val" id="cutoffTarget">Not set</div>
+          <div class="kv-k">Run status</div>
+          <div class="state-readout" id="runStateLabel">Loading</div>
         </div>
       </div>
 
-      <div class="meta-strip" id="metaStrip"></div>
+      <div class="kv-strip" id="metaStrip"></div>
 
       <div class="control-bar">
-        <div class="segmented" role="group" aria-label="Adjust end time">
+        <div class="seg" role="group" aria-label="Adjust end time">
           <button onclick="bumpCutoff(-30)">-30m</button>
           <button onclick="bumpCutoff(30)">+30m</button>
           <button onclick="bumpCutoff(60)">+1h</button>
           <button onclick="bumpCutoff(120)">+2h</button>
         </div>
         <input type="datetime-local" id="exactCutoff" aria-label="Set exact end time in your device time zone" />
-        <button class="btn btn-primary" onclick="setExactCutoff()">Set end time</button>
-        <button class="btn" id="resumeNowBtn" style="display:none;" onclick="triggerResumeNow()">Hand off now</button>
+        <button class="btn btn-solid" onclick="setExactCutoff()">Set end time</button>
+        <button class="btn btn-accent" id="resumeNowBtn" style="display:none;" onclick="triggerResumeNow()">Hand off now</button>
       </div>
       <div class="feedback" id="cutoffMsg"></div>
     </section>
 
-    <section class="section span-5">
-      <div class="section-head">
-        <h2>Provider quota remaining</h2>
-        <span class="muted" id="usageMeta">Polling</span>
+    <!-- 02: PROVIDER QUOTAS -->
+    <section class="panel span-5">
+      <div class="panel-head">
+        <div>
+          <div class="eyebrow"><span class="reg">×</span> 02 · QUOTA TELEMETRY</div>
+          <h2>Provider quota remaining</h2>
+        </div>
+        <span class="pixel muted" id="usageMeta" style="font-size:10.5px;">Polling</span>
       </div>
       <div id="usageBox"></div>
     </section>
 
-    <section class="section span-12">
-      <div class="section-head">
-        <h2>Auto-recovery and backup restart</h2>
-        <span class="muted" id="wdSummary">Checking watchdog status</span>
+    <!-- 03: DELAYED REQUESTS (SLEEP-MODE INBOX) -->
+    <section class="panel span-12">
+      <div class="panel-head">
+        <div>
+          <div class="eyebrow"><span class="reg">×</span> 03 · SLEEP-MODE INBOX</div>
+          <h2>Delayed requests</h2>
+        </div>
+        <span class="sleep-hint" id="sleepHint"><span class="pip"></span>Ready to queue for next wake</span>
       </div>
-      <div class="recovery-grid" id="watchdogGrid"></div>
-      <div class="backoff-list" id="backoffBox" style="display:none;"></div>
+
+      <div class="inbox-layout">
+        <form class="composer" id="reqForm" onsubmit="submitRequest(event)">
+          <textarea id="reqText" placeholder="Queue an instruction for the orchestrator to read and employ immediately when it wakes up..." aria-label="Delayed request message"></textarea>
+          <div class="composer-bar">
+            <div class="seg" role="group" aria-label="Model resolution mode">
+              <button type="button" id="mode-reply" class="active" onclick="setComposerMode('reply')">Respond back</button>
+              <button type="button" id="mode-complete" onclick="setComposerMode('complete_only')">Mark complete only</button>
+            </div>
+            <button type="submit" class="btn btn-solid">Queue request</button>
+          </div>
+          <div class="feedback" id="reqFeedback"></div>
+        </form>
+
+        <div>
+          <div class="panel-head" style="margin-bottom:0;padding-bottom:10px;border-bottom:none;">
+            <span class="pixel muted" style="font-size:10.5px;" id="reqCounts">0 queued</span>
+            <span class="pixel muted" style="font-size:10px;">ONE-WAY READ RECEIPTS · UNREAD ITEMS EDITABLE</span>
+          </div>
+          <div class="req-list" id="reqList">
+            <div class="req-item"><span class="muted">No delayed requests queued yet.</span></div>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <section class="section span-12">
-      <div class="section-head">
-        <h2>Recent waves</h2>
-        <span class="muted" id="waveCount">0 recorded</span>
+    <!-- 04: AUTO-RECOVERY & WATCHDOG -->
+    <section class="panel span-12">
+      <div class="panel-head">
+        <div>
+          <div class="eyebrow"><span class="reg">×</span> 04 · WATCHDOG &amp; RECOVERY</div>
+          <h2>Auto-recovery and backup restart</h2>
+        </div>
+        <span class="pixel muted" id="wdSummary" style="font-size:10.5px;">Checking watchdog</span>
+      </div>
+      <div class="kv-strip" id="watchdogGrid" style="border-bottom:none;padding-bottom:0;margin-bottom:0;"></div>
+      <div class="backoff-box" id="backoffBox" style="display:none;"></div>
+    </section>
+
+    <!-- 05: RECENT WAVES -->
+    <section class="panel span-12">
+      <div class="panel-head">
+        <div>
+          <div class="eyebrow"><span class="reg">×</span> 05 · WAVE LEDGER</div>
+          <h2>Recent waves</h2>
+        </div>
+        <span class="pixel muted" id="waveCount" style="font-size:10.5px;">0 recorded</span>
       </div>
       <div class="table-wrap waves-desktop">
         <table class="waves-table">
@@ -1119,11 +1525,15 @@ DASHBOARD_HTML = r"""<!doctype html>
       </ul>
     </section>
 
-    <section class="section span-6">
-      <div class="section-head">
-        <h2>Message board and notes</h2>
-        <div class="segmented" id="leftTabs">
-          <button class="active" onclick="selectLeftTab('message_board', this)">Message board</button>
+    <!-- 06: MESSAGE BOARD / HANDOFF / LEDGER -->
+    <section class="panel span-6">
+      <div class="panel-head">
+        <div>
+          <div class="eyebrow"><span class="reg">×</span> 06 · ARTIFACTS</div>
+          <h2>Message board and notes</h2>
+        </div>
+        <div class="seg" id="leftTabs">
+          <button class="active" onclick="selectLeftTab('message_board', this)">Board</button>
           <button onclick="selectLeftTab('handoff', this)">Handoff</button>
           <button onclick="selectLeftTab('ledger', this)">Ledger</button>
         </div>
@@ -1131,10 +1541,14 @@ DASHBOARD_HTML = r"""<!doctype html>
       <div class="doc-viewer" id="leftDoc"></div>
     </section>
 
-    <section class="section span-6">
-      <div class="section-head">
-        <h2>Supervisor log</h2>
-        <span class="muted" id="syncStamp">Waiting for sync</span>
+    <!-- 07: SUPERVISOR LOG -->
+    <section class="panel span-6">
+      <div class="panel-head">
+        <div>
+          <div class="eyebrow"><span class="reg">×</span> 07 · SUPERVISOR STREAM</div>
+          <h2>Supervisor log</h2>
+        </div>
+        <span class="pixel muted" style="font-size:10.5px;">ANNOTATED TAIL</span>
       </div>
       <pre class="log-viewer" id="logPre">(no supervisor.log yet)</pre>
     </section>
@@ -1144,6 +1558,8 @@ DASHBOARD_HTML = r"""<!doctype html>
 <script>
 let LAST_DATA = null;
 let LEFT_TAB = 'message_board';
+let COMPOSER_MODE = 'reply';
+let EDITING_ID = null;
 
 function setTheme(mode) {
   document.documentElement.setAttribute('data-theme', mode);
@@ -1159,6 +1575,12 @@ function setTheme(mode) {
   if (!['auto', 'light', 'dark'].includes(saved)) saved = 'auto';
   setTheme(saved);
 })();
+
+function setComposerMode(mode) {
+  COMPOSER_MODE = mode;
+  document.getElementById('mode-reply').classList.toggle('active', mode === 'reply');
+  document.getElementById('mode-complete').classList.toggle('active', mode === 'complete_only');
+}
 
 function esc(str) {
   return String(str ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -1181,26 +1603,16 @@ function renderMarkdown(md) {
 
   while (i < lines.length) {
     const line = lines[i];
-
     if (/^```/.test(line.trim())) {
       const codeLines = [];
       i++;
-      while (i < lines.length && !/^```/.test(lines[i].trim())) {
-        codeLines.push(lines[i]);
-        i++;
-      }
+      while (i < lines.length && !/^```/.test(lines[i].trim())) { codeLines.push(lines[i]); i++; }
       i++;
       html += `<pre><code>${esc(codeLines.join('\n'))}</code></pre>`;
       continue;
     }
-
     if (!line.trim()) { i++; continue; }
-
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
-      html += '<hr />';
-      i++;
-      continue;
-    }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) { html += '<hr />'; i++; continue; }
 
     const hMatch = line.match(/^(#{1,4})\s+(.*)$/);
     if (hMatch) {
@@ -1229,38 +1641,28 @@ function renderMarkdown(md) {
 
     if (/^>\s?/.test(line)) {
       const qLines = [];
-      while (i < lines.length && /^>\s?/.test(lines[i])) {
-        qLines.push(lines[i].replace(/^>\s?/, ''));
-        i++;
-      }
+      while (i < lines.length && /^>\s?/.test(lines[i])) { qLines.push(lines[i].replace(/^>\s?/, '')); i++; }
       html += `<blockquote><p>${qLines.map(fmtInline).join('<br />')}</p></blockquote>`;
       continue;
     }
 
     if (/^\s*[-*+]\s+/.test(line)) {
       const items = [];
-      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*[-*+]\s+/, ''));
-        i++;
-      }
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*[-*+]\s+/, '')); i++; }
       html += '<ul>' + items.map(it => `<li>${fmtInline(it)}</li>`).join('') + '</ul>';
       continue;
     }
 
     if (/^\s*\d+\.\s+/.test(line)) {
       const items = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
-        i++;
-      }
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) { items.push(lines[i].replace(/^\s*\d+\.\s+/, '')); i++; }
       html += '<ol>' + items.map(it => `<li>${fmtInline(it)}</li>`).join('') + '</ol>';
       continue;
     }
 
     const pLines = [];
     while (
-      i < lines.length &&
-      lines[i].trim() &&
+      i < lines.length && lines[i].trim() &&
       !/^(#{1,4}\s|```|>\s?|\s*[-*+]\s+|\s*\d+\.\s+|(-{3,}|\*{3,}|_{3,})$)/.test(lines[i])
     ) {
       pLines.push(lines[i]);
@@ -1268,7 +1670,6 @@ function renderMarkdown(md) {
     }
     html += `<p>${pLines.map(fmtInline).join('<br />')}</p>`;
   }
-
   return html;
 }
 
@@ -1281,6 +1682,16 @@ function fmtDuration(sec) {
 }
 function tierClass(pct) { return pct <= 15 ? 'err' : pct <= 40 ? 'warn' : 'ok'; }
 
+// Diegetic Redaction grade for Run Status (capped at Redaction 50 for legibility)
+function healthFontFamily(state, streak, cutoffExpired) {
+  if (state === 'complete' || state === 'running_wave') return "'Redaction 0', serif";
+  if (state === 'running' || state === 'interactive') return "'Redaction 10', serif";
+  if (state === 'sleeping' || state === 'waiting_for_sol_80') return "'Redaction 20', serif";
+  if (streak >= 2 || state === 'stopped_manually') return "'Redaction 35', serif";
+  if (state === 'circuit_open' || cutoffExpired) return "'Redaction 50', serif";
+  return "'Redaction 20', serif";
+}
+
 function renderMeter(label, pct, detail) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   const cls = tierClass(clamped);
@@ -1288,7 +1699,7 @@ function renderMeter(label, pct, detail) {
     <div class="quota-item">
       <div class="quota-line">
         <span>${esc(label)}</span>
-        <span class="quota-val ${cls}">${clamped}%${detail ? ' (' + esc(detail) + ')' : ''}</span>
+        <span class="quota-val ${cls}">${clamped}%${detail ? ' · ' + esc(detail) : ''}</span>
       </div>
       <div class="track"><div class="fill ${cls}" style="width:${clamped}%"></div></div>
     </div>`;
@@ -1330,6 +1741,157 @@ function formatTime(value, now) {
   return pacificTime.format(date);
 }
 
+function renderRequests(items, runState) {
+  const sleepStates = new Set(['sleeping', 'waiting_for_sol_80', 'circuit_open']);
+  const hint = document.getElementById('sleepHint');
+  if (sleepStates.has(runState)) {
+    hint.innerHTML = `<span class="pip warn"></span>Orchestrator in ${esc(runState.replace(/_/g, ' '))} — queued requests will be read immediately on wake`;
+  } else {
+    hint.innerHTML = `<span class="pip ok"></span>Orchestrator active — queued requests picked up on next wave`;
+  }
+
+  const pending = items.filter(i => i.status === 'pending').length;
+  const viewed = items.filter(i => i.status === 'viewed').length;
+  const done = items.filter(i => i.status === 'completed').length;
+  document.getElementById('reqCounts').textContent = `${pending} unread · ${viewed} read · ${done} completed`;
+
+  const box = document.getElementById('reqList');
+  if (!items.length) {
+    box.innerHTML = '<div class="req-item"><span class="muted">No delayed requests queued yet.</span></div>';
+    return;
+  }
+
+  // Avoid clobbering an active inline edit form during background 5s polling
+  if (EDITING_ID && items.some(i => i.id === EDITING_ID && i.status === 'pending')) {
+    return;
+  }
+  if (EDITING_ID) {
+    // Request was just viewed by orchestrator while editing -> lock it cleanly
+    EDITING_ID = null;
+  }
+
+  box.innerHTML = items.map(it => {
+    const unread = it.status === 'pending' && !it.viewed_at;
+    const modeLabel = it.response_mode === 'reply' ? 'RESPOND BACK' : 'COMPLETE ONLY';
+    const modeCls = it.response_mode === 'reply' ? 'mode-reply' : '';
+    let receiptHtml = '';
+    if (it.status === 'completed') {
+      const doneAt = formatTime(it.completed_at);
+      receiptHtml = `<span class="tag receipt-done">COMPLETED${it.completed_by ? ' · ' + esc(it.completed_by) : ''}${doneAt ? ' · ' + esc(doneAt) : ''}</span>`;
+    } else if (it.viewed_at) {
+      const readAt = formatTime(it.viewed_at);
+      receiptHtml = `<span class="tag receipt-read">READ${it.viewed_by ? ' BY ' + esc(it.viewed_by) : ''}${readAt ? ' · ' + esc(readAt) : ''}</span>`;
+    } else {
+      receiptHtml = `<span class="tag receipt-unread">QUEUED · UNREAD</span>`;
+    }
+
+    const replyBlock = (it.status === 'completed' && it.response_mode === 'reply' && it.response)
+      ? `<div class="req-reply"><div class="req-reply-head">MODEL RESPONSE</div><div>${esc(it.response)}</div></div>`
+      : (it.status === 'completed' && it.response_mode === 'complete_only'
+        ? `<div class="pixel muted" style="font-size:10.5px;">Marked complete without reply.</div>` : '');
+
+    const actions = unread
+      ? `<div class="req-actions">
+           <button type="button" class="btn btn-sm" onclick="startEditRequest('${esc(it.id)}')">Edit</button>
+           <button type="button" class="btn btn-sm btn-accent" onclick="deleteRequest('${esc(it.id)}')">Delete</button>
+         </div>`
+      : '';
+
+    return `
+      <div class="req-item" data-req-id="${esc(it.id)}">
+        <div class="req-top">
+          <div class="req-tags">
+            <span class="tag ${modeCls}">${modeLabel}</span>
+            ${receiptHtml}
+          </div>
+          <span class="muted">${esc(formatTime(it.created_at))}</span>
+        </div>
+        <div class="req-body">${esc(it.text)}</div>
+        ${replyBlock}
+        ${actions}
+      </div>`;
+  }).join('');
+}
+
+function startEditRequest(id) {
+  if (!LAST_DATA) return;
+  const item = (LAST_DATA.delayed_requests || []).find(i => i.id === id);
+  if (!item || item.status !== 'pending' || item.viewed_at) return;
+  EDITING_ID = id;
+  const el = document.querySelector(`.req-item[data-req-id="${id}"]`);
+  if (!el) return;
+  el.innerHTML = `
+    <div class="req-top"><span class="tag">EDITING UNREAD REQUEST · ${esc(id)}</span></div>
+    <textarea class="edit-textarea" id="editText-${esc(id)}">${esc(item.text)}</textarea>
+    <div class="composer-bar">
+      <div class="seg">
+        <button type="button" id="em-reply-${esc(id)}" class="${item.response_mode === 'reply' ? 'active' : ''}" onclick="toggleEditMode('${esc(id)}','reply')">Respond back</button>
+        <button type="button" id="em-comp-${esc(id)}" class="${item.response_mode === 'complete_only' ? 'active' : ''}" onclick="toggleEditMode('${esc(id)}','complete_only')">Mark complete only</button>
+      </div>
+      <div class="req-actions">
+        <button type="button" class="btn btn-sm" onclick="cancelEditRequest()">Cancel</button>
+        <button type="button" class="btn btn-sm btn-solid" onclick="saveEditRequest('${esc(id)}')">Save</button>
+      </div>
+    </div>`;
+  el.dataset.editMode = item.response_mode;
+}
+
+function toggleEditMode(id, mode) {
+  const el = document.querySelector(`.req-item[data-req-id="${id}"]`);
+  if (!el) return;
+  el.dataset.editMode = mode;
+  document.getElementById(`em-reply-${id}`).classList.toggle('active', mode === 'reply');
+  document.getElementById(`em-comp-${id}`).classList.toggle('active', mode === 'complete_only');
+}
+
+function cancelEditRequest() {
+  EDITING_ID = null;
+  if (LAST_DATA) renderRequests(LAST_DATA.delayed_requests || [], LAST_DATA.status?.state || 'interactive');
+}
+
+async function saveEditRequest(id) {
+  const el = document.querySelector(`.req-item[data-req-id="${id}"]`);
+  const ta = document.getElementById(`editText-${id}`);
+  if (!el || !ta) return;
+  const res = await fetch(`/api/requests/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: ta.value, response_mode: el.dataset.editMode || 'reply' }),
+  });
+  const data = await res.json();
+  EDITING_ID = null;
+  document.getElementById('reqFeedback').textContent = res.ok ? 'Updated unread request.' : (data.error || 'Could not update');
+  fetchState();
+}
+
+async function deleteRequest(id) {
+  const res = await fetch(`/api/requests/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  const data = await res.json();
+  document.getElementById('reqFeedback').textContent = res.ok ? 'Deleted unread request.' : (data.error || 'Could not delete');
+  fetchState();
+}
+
+async function submitRequest(ev) {
+  ev.preventDefault();
+  const ta = document.getElementById('reqText');
+  const text = ta.value.trim();
+  if (!text) return;
+  const res = await fetch('/api/requests', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, response_mode: COMPOSER_MODE }),
+  });
+  const data = await res.json();
+  if (res.ok) {
+    ta.value = '';
+    document.getElementById('reqFeedback').textContent =
+      COMPOSER_MODE === 'reply' ? 'Queued (model will respond back).' : 'Queued (mark complete only).';
+    fetchState();
+  } else {
+    document.getElementById('reqFeedback').textContent = data.error || 'Failed to queue request';
+  }
+}
+
 function resetLabel(value, now) {
   const time = formatTime(value, now);
   return time ? 'Reset: ' + time : '';
@@ -1355,14 +1917,11 @@ function renderWaves(waves, now) {
     const timestamp = formatTime(w.ts_iso, now);
     const title = esc(formatTime(w.ts_iso));
     const time = timestamp
-      ? `<time datetime="${esc(w.ts_iso)}" title="${title}">${esc(timestamp)}</time>` : 'Unknown time';
-    const outcome = `<span class="cell-status ${w.success ? 'ok' : 'err'}">${w.success ? 'OK' : 'Failed'}</span>`;
+      ? `<time datetime="${esc(w.ts_iso)}" title="${title}">${esc(timestamp)}</time>` : 'Unknown';
+    const outcome = `<span class="cell-badge ${w.success ? 'ok' : 'err'}">${w.success ? 'OK' : 'FAIL'}</span>`;
     const progress = w.progress ? 'Yes' : 'No';
-    const duration = w.duration_s == null ? 'Unknown' : `${esc(w.duration_s)}s`;
-    const commit = [
-      w.head && `<span class="mono">${esc(w.head)}</span>`,
-      w.commit_subject && esc(w.commit_subject),
-    ].filter(Boolean).join(' · ') || 'None';
+    const duration = w.duration_s == null ? 'n/a' : `${esc(w.duration_s)}s`;
+    const commit = [w.head && esc(w.head), w.commit_subject && esc(w.commit_subject)].filter(Boolean).join(' · ') || 'None';
     rows.push(`<tr>
       <td>#${esc(w.wave)}</td><td>${time}</td><td>${esc(w.provider)}</td><td>${esc(w.mode)}</td>
       <td>${outcome}</td><td>${progress}</td><td>${duration}</td><td>${commit}</td>
@@ -1389,50 +1948,52 @@ async function fetchState() {
 
   document.getElementById('title').textContent = d.run_id;
   document.getElementById('subtitle').textContent = d.run_dir;
-  document.getElementById('syncStamp').textContent = 'Synced ' + formatTime(d.now, d.now);
+  document.getElementById('syncStamp').textContent = 'SYNCED ' + formatTime(d.now, d.now);
   document.getElementById('syncStamp').title = formatTime(d.now);
 
   const tsLink = document.getElementById('tsLink');
   if (d.tailscale_url) {
     tsLink.href = d.tailscale_url;
-    tsLink.textContent = 'Tailscale: ' + d.tailscale_url.replace(/^https?:\/\//, '');
+    tsLink.textContent = 'TAILSCALE · ' + d.tailscale_url.replace(/^https?:\/\//, '');
     tsLink.style.display = 'inline';
   } else {
     tsLink.style.display = 'none';
   }
 
   const st = d.status.state || (d.complete ? 'complete' : 'interactive');
-  document.getElementById('runStateLabel').textContent = 'State: ' + st.replace(/_/g, ' ');
-
   const c = d.cutoff;
+  const expired = Boolean(c.exists && (c.remaining_seconds ?? 0) <= 0);
+  const stateEl = document.getElementById('runStateLabel');
+  stateEl.textContent = st.replace(/_/g, ' ').toUpperCase();
+  stateEl.style.fontFamily = healthFontFamily(st, d.status.no_progress_streak || 0, expired);
+
   const cdEl = document.getElementById('countdownVal');
   if (c.exists) {
     cdEl.textContent = fmtDuration(c.remaining_seconds);
-    cdEl.className = 'countdown-num' + ((c.remaining_seconds ?? 0) <= 0 ? ' expired' : '');
-    document.getElementById('cutoffTarget').textContent = formatTime(c.cutoff_iso) || 'Unknown cutoff';
+    cdEl.className = 'countdown-val' + (expired ? ' expired' : '');
   } else {
     cdEl.textContent = 'Not set';
-    cdEl.className = 'countdown-num';
-    document.getElementById('cutoffTarget').textContent = 'Set an end time below';
+    cdEl.className = 'countdown-val';
   }
 
   const nextPollAt = Date.parse(d.status.updated_at_iso) + d.status.sleep_s * 1000;
   const nextPoll = d.status.sleep_s && Number.isFinite(nextPollAt)
     ? formatTime(nextPollAt, d.now) : 'On schedule';
   const strip = [
+    ['Hard cutoff', c.exists ? (formatTime(c.cutoff_iso) || c.cutoff) : 'Not set'],
     ['Active provider', d.status.provider ? `${d.status.provider} (${d.status.mode || 'build'})` : 'Idle'],
     ['Next quota poll', nextPoll],
     ['No-progress streak', String(d.status.no_progress_streak ?? 0)],
     ['Current commit', d.status.head || 'n/a'],
   ];
   document.getElementById('metaStrip').innerHTML = strip.map(([k, v]) => `
-    <div><div class="meta-label">${esc(k)}</div><div class="meta-val ${k === 'Current commit' ? 'mono' : ''}">${esc(v)}</div></div>
+    <div><div class="kv-k">${esc(k)}</div><div class="kv-v">${esc(v)}</div></div>
   `).join('');
 
-  document.getElementById('resumeNowBtn').style.display = (st === 'waiting_for_sol_80' && !d.resume_now) ? 'inline-block' : 'none';
+  document.getElementById('resumeNowBtn').style.display = (st === 'waiting_for_sol_80' && !d.resume_now) ? 'inline-flex' : 'none';
 
   document.getElementById('usageMeta').textContent =
-    d.usage.updated_at ? 'Updated ' + formatTime(d.usage.updated_at, d.now) : 'Polling';
+    d.usage.updated_at ? 'UPDATED ' + formatTime(d.usage.updated_at, d.now) : 'POLLING';
   document.getElementById('usageMeta').title = formatTime(d.usage.updated_at);
   let uHtml = '';
   const agy = d.usage.antigravity || {};
@@ -1445,7 +2006,7 @@ async function fetchState() {
       }
     }
   } else {
-    uHtml += `<p class="muted">Antigravity: ${esc(agy.status || 'n/a')}${agy.reason ? ' (' + esc(agy.reason) + ')' : ''}</p>`;
+    uHtml += `<p class="muted mono" style="font-size:12px;">Antigravity: ${esc(agy.status || 'n/a')}${agy.reason ? ' (' + esc(agy.reason) + ')' : ''}</p>`;
   }
   const cb = d.usage.codexbar || {};
   if (cb.status === 'ok' && Array.isArray(cb.providers)) {
@@ -1459,9 +2020,11 @@ async function fetchState() {
       }
     }
   } else {
-    uHtml += `<p class="muted">CodexBar: ${esc(cb.status || 'n/a')}${cb.reason ? ' (' + esc(cb.reason) + ')' : ''}</p>`;
+    uHtml += `<p class="muted mono" style="font-size:12px;">CodexBar: ${esc(cb.status || 'n/a')}${cb.reason ? ' (' + esc(cb.reason) + ')' : ''}</p>`;
   }
   document.getElementById('usageBox').innerHTML = uHtml || '<p class="muted">No quota data yet.</p>';
+
+  renderRequests(d.delayed_requests || [], st);
 
   const wd = d.watchdog || {};
   const nextRestart = formatTime(wd.next_restart_at, d.now);
@@ -1470,28 +2033,25 @@ async function fetchState() {
   let wdClass = 'warn';
   if (wd.armed) {
     wdLabel = wd.state === 'restarting'
-      ? 'Supervisor dropped out; restart: ' + (nextRestart || 'soon')
-      : 'Armed: will auto-restart run.py if models or supervisor stop before cutoff';
+      ? 'Supervisor dropped out · restarting at ' + (nextRestart || 'soon')
+      : 'Armed · auto-restarts run.py on crash before cutoff';
     wdClass = wd.state === 'restarting' ? 'warn' : 'ok';
   } else if (wd.state === 'stopped_complete' || wd.state === 'stopped_cutoff') {
     wdLabel = 'Finished cleanly (' + wd.state.replace(/_/g, ' ') + ')';
     wdClass = 'ok';
   } else if (wd.script_present) {
-    wdLabel = 'Watchdog script ready (launch watchdog.py instead of run.py to enable auto-restart)';
+    wdLabel = 'Watchdog ready (launch watchdog.py to enable auto-restart)';
   }
   document.getElementById('wdSummary').textContent = wdLabel;
 
   const wdItems = [
-    ['Watchdog status', wd.armed ? 'Armed and monitoring' : (wd.state || 'Inactive'), wdClass],
+    ['Watchdog status', wd.armed ? 'Armed & monitoring' : (wd.state || 'Inactive'), wdClass],
     ['Supervisor process', wd.supervisor_alive ? 'Running' : 'Not running', wd.supervisor_alive ? 'ok' : 'warn'],
     ['Auto-restarts', String(wd.restarts ?? 0), (wd.restarts ?? 0) > 0 ? 'warn' : 'ok'],
     ['Next recovery', nextRestart || (lastRestart ? 'Last: ' + lastRestart : 'Standby'), ''],
   ];
   document.getElementById('watchdogGrid').innerHTML = wdItems.map(([k, v, cls]) => `
-    <div>
-      <div class="meta-label">${esc(k)}</div>
-      <div class="meta-val state-text ${cls}">${esc(v)}</div>
-    </div>
+    <div><div class="kv-k">${esc(k)}</div><div class="kv-v ${cls}">${esc(v)}</div></div>
   `).join('');
 
   const backoffs = wd.retry_until || {};
@@ -1500,7 +2060,7 @@ async function fetchState() {
   if (backoffKeys.length) {
     backoffBox.style.display = 'block';
     backoffBox.innerHTML = 'Model backoff timers (will automatically retry): ' +
-      backoffKeys.map(k => `<strong>${esc(k)}</strong>: ${esc(formatTime(backoffs[k], d.now) || 'Unknown')}`).join(', ');
+      backoffKeys.map(k => `<strong>${esc(k)}</strong>: ${esc(formatTime(backoffs[k], d.now) || 'Unknown')}`).join(' · ');
   } else {
     backoffBox.style.display = 'none';
   }
@@ -1541,7 +2101,7 @@ async function triggerResumeNow() {
   fetchState();
 }
 async function refreshUsage() {
-  document.getElementById('usageMeta').textContent = 'Polling';
+  document.getElementById('usageMeta').textContent = 'POLLING...';
   await fetch('/api/refresh-usage', { method: 'POST' });
   fetchState();
 }
@@ -1554,18 +2114,33 @@ setInterval(fetchState, 5000);
 """
 
 
+def _read_json_body(handler: BaseHTTPRequestHandler) -> dict | None:
+    length = int(handler.headers.get("Content-Length", "0"))
+    raw = handler.rfile.read(length) if length > 0 else b"{}"
+    try:
+        data = json.loads(raw.decode("utf-8") or "{}")
+        return data if isinstance(data, dict) else {}
+    except json.JSONDecodeError:
+        return None
+
+
 def make_handler(run_dir: Path):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             if SERVER_META.get("log_http"):
                 cli_log("http", f"{self.address_string()} - {fmt % args}")
 
-        def _send(self, code: int, body: bytes, content_type: str):
+        def _send(self, code: int, body: bytes, content_type: str, extra_headers: dict[str, str] | None = None):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
+
+        def _send_json(self, code: int, obj: dict):
+            self._send(code, json.dumps(obj).encode("utf-8"), "application/json")
 
         def do_GET(self):
             path = urlparse(self.path).path
@@ -1573,19 +2148,32 @@ def make_handler(run_dir: Path):
                 cli_log("http", f"Dashboard opened by {self.address_string()}")
                 self._send(200, DASHBOARD_HTML.encode("utf-8"), "text/html; charset=utf-8")
             elif path == "/api/state":
-                payload = json.dumps(build_state_payload(run_dir)).encode("utf-8")
-                self._send(200, payload, "application/json")
+                self._send_json(200, build_state_payload(run_dir))
+            elif path == "/api/requests":
+                self._send_json(200, {"requests": load_delayed_requests(run_dir)})
+            elif path.startswith("/fonts/"):
+                rel = unquote(path[len("/fonts/"):]).lstrip("/")
+                try:
+                    candidate = (REPO_FONTS_DIR / rel).resolve()
+                    base = REPO_FONTS_DIR.resolve()
+                    if not str(candidate).startswith(str(base) + os.sep) or not candidate.is_file():
+                        self._send_json(404, {"error": "font not found"})
+                        return
+                    mime = FONT_MIME_TYPES.get(candidate.suffix.lower())
+                    if not mime:
+                        self._send_json(404, {"error": "unsupported font format"})
+                        return
+                    self._send(200, candidate.read_bytes(), mime, {"Cache-Control": "public, max-age=86400"})
+                except OSError:
+                    self._send_json(404, {"error": "font not found"})
             else:
-                self._send(404, b'{"error":"not found"}', "application/json")
+                self._send_json(404, {"error": "not found"})
 
         def do_POST(self):
             path = urlparse(self.path).path
-            length = int(self.headers.get("Content-Length", "0"))
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            try:
-                body = json.loads(raw.decode("utf-8") or "{}")
-            except json.JSONDecodeError:
-                self._send(400, b'{"error":"invalid json"}', "application/json")
+            body = _read_json_body(self)
+            if body is None:
+                self._send_json(400, {"error": "invalid json"})
                 return
 
             if path == "/api/cutoff":
@@ -1596,20 +2184,97 @@ def make_handler(run_dir: Path):
                         delta_minutes=body.get("delta_minutes"),
                     )
                     cli_log("cutoff", f"Updated -> {info.get('cutoff')} (remaining {fmt_duration_short(info.get('remaining_seconds'))})")
-                    self._send(200, json.dumps(info).encode("utf-8"), "application/json")
+                    self._send_json(200, info)
                 except (ValueError, OSError) as exc:
                     cli_log("cutoff", f"Update rejected: {exc}")
-                    self._send(400, json.dumps({"error": str(exc)}).encode("utf-8"), "application/json")
+                    self._send_json(400, {"error": str(exc)})
             elif path == "/api/resume-now":
                 (run_dir / "resume-now").touch()
                 cli_log("action", f"resume-now triggered by {self.address_string()}")
-                self._send(200, b'{"ok":true}', "application/json")
+                self._send_json(200, {"ok": True})
             elif path == "/api/refresh-usage":
                 cli_log("action", f"Manual quota refresh requested by {self.address_string()}")
                 threading.Thread(target=poll_usage_once, daemon=True).start()
-                self._send(202, b'{"ok":true}', "application/json")
+                self._send_json(202, {"ok": True})
+            elif path == "/api/requests":
+                try:
+                    item = create_delayed_request(
+                        run_dir,
+                        text=str(body.get("text") or ""),
+                        response_mode=str(body.get("response_mode") or "reply"),
+                    )
+                    cli_log("inbox", f"Queued {item['id']} ({item['response_mode']}): {item['text'][:80]}")
+                    self._send_json(201, item)
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+            elif re.fullmatch(r"/api/requests/[^/]+/resolve", path):
+                req_id = unquote(path.split("/")[3])
+                try:
+                    item = resolve_delayed_request(
+                        run_dir,
+                        req_id=req_id,
+                        response=body.get("response"),
+                        responder=body.get("responder"),
+                    )
+                    cli_log("inbox", f"Resolved {req_id} ({item['response_mode']}) by {item.get('completed_by')}")
+                    self._send_json(200, item)
+                except KeyError as exc:
+                    self._send_json(404, {"error": str(exc)})
+            elif re.fullmatch(r"/api/requests/[^/]+/edit", path):
+                req_id = unquote(path.split("/")[3])
+                self._handle_edit_request(req_id, body)
+            elif re.fullmatch(r"/api/requests/[^/]+/delete", path):
+                req_id = unquote(path.split("/")[3])
+                self._handle_delete_request(req_id)
             else:
-                self._send(404, b'{"error":"not found"}', "application/json")
+                self._send_json(404, {"error": "not found"})
+
+        def do_PATCH(self):
+            path = urlparse(self.path).path
+            if not re.fullmatch(r"/api/requests/[^/]+", path):
+                self._send_json(404, {"error": "not found"})
+                return
+            body = _read_json_body(self)
+            if body is None:
+                self._send_json(400, {"error": "invalid json"})
+                return
+            req_id = unquote(path.split("/")[3])
+            self._handle_edit_request(req_id, body)
+
+        def do_DELETE(self):
+            path = urlparse(self.path).path
+            if not re.fullmatch(r"/api/requests/[^/]+", path):
+                self._send_json(404, {"error": "not found"})
+                return
+            req_id = unquote(path.split("/")[3])
+            self._handle_delete_request(req_id)
+
+        def _handle_edit_request(self, req_id: str, body: dict):
+            try:
+                item = edit_delayed_request(
+                    run_dir,
+                    req_id=req_id,
+                    text=body.get("text"),
+                    response_mode=body.get("response_mode"),
+                )
+                cli_log("inbox", f"Edited unread {req_id}")
+                self._send_json(200, item)
+            except KeyError as exc:
+                self._send_json(404, {"error": str(exc)})
+            except PermissionError as exc:
+                self._send_json(409, {"error": str(exc)})
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+
+        def _handle_delete_request(self, req_id: str):
+            try:
+                removed = delete_delayed_request(run_dir, req_id=req_id)
+                cli_log("inbox", f"Deleted unread {req_id}")
+                self._send_json(200, {"deleted": removed["id"]})
+            except KeyError as exc:
+                self._send_json(404, {"error": str(exc)})
+            except PermissionError as exc:
+                self._send_json(409, {"error": str(exc)})
 
     return Handler
 
@@ -1662,7 +2327,7 @@ def start_tailscale_serve(port: int, mode: str) -> tuple[str | None, str | None]
     try:
         status_raw = subprocess.check_output(
             [ts_bin, "status", "--json"],
-            stderr=subprocess.DEVNULL, text=True, timeout=5
+            stderr=subprocess.DEVNULL, text=True, timeout=5,
         )
         status_data = json.loads(status_raw)
         if status_data.get("BackendState") != "Running":
@@ -1678,7 +2343,7 @@ def start_tailscale_serve(port: int, mode: str) -> tuple[str | None, str | None]
         subprocess.run(
             [ts_bin, "serve", "--bg", "--yes", f"--https={port}", local_target],
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-            check=True, timeout=10
+            check=True, timeout=10,
         )
         ts_url = f"https://{dns_name}:{port}" if dns_name else f"https://<tailnet-host>:{port}"
         return ts_url, ts_bin
@@ -1687,7 +2352,7 @@ def start_tailscale_serve(port: int, mode: str) -> tuple[str | None, str | None]
         cli_log(
             "tailsc",
             f"Tailscale Serve unavailable ({err_text.strip() or type(exc).__name__}); "
-            "enable HTTPS Certificates in Tailscale DNS settings, or run with --no-tailscale."
+            "enable HTTPS Certificates in Tailscale DNS settings, or run with --no-tailscale.",
         )
         return None, None
 
@@ -1698,7 +2363,7 @@ def stop_tailscale_serve(ts_bin: str | None, port: int) -> None:
     try:
         subprocess.run(
             [ts_bin, "serve", f"--https={port}", "off"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
         pass
@@ -1754,7 +2419,7 @@ def main() -> None:
     url_lines = [localhost_url, local_url]
     if ts_url:
         url_lines.append(ts_url)
-    (run_dir / "progress-url.txt").write_text("\n".join(url_lines) + "\n")
+    (run_dir / "progress-url.txt").write_text("\n".join(url_lines) + "\n", encoding="utf-8")
 
     cutoff_info = get_cutoff_info(run_dir)
     cutoff_str = (
