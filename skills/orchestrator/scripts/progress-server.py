@@ -1122,21 +1122,49 @@ DASHBOARD_HTML = r"""<!doctype html>
   }
 
   /* Quota Meters */
-  .quota-item { margin-bottom: 16px; }
+  .quota-group + .quota-group {
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--seam);
+  }
+  .quota-group-label {
+    font-family: var(--font-pixel);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 12px;
+  }
+  .quota-item { margin-bottom: 14px; }
   .quota-item:last-child { margin-bottom: 0; }
+  .quota-item.exhausted { opacity: 0.42; }
   .quota-line {
     display: flex;
     justify-content: space-between;
-    align-items: baseline;
+    align-items: center;
     gap: 12px;
     font-size: 13px;
     margin-bottom: 7px;
   }
-  .quota-name { min-width: 0; }
+  .quota-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .agent-icons {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .agent-icon { width: 13px; height: 13px; display: block; }
   .quota-val { font-family: var(--font-mono); font-size: 12px; font-weight: 500; white-space: nowrap; flex-shrink: 0; }
   .quota-val.ok { color: var(--ok); }
   .quota-val.warn { color: var(--warn); }
   .quota-val.err { color: var(--err); }
+  .quota-item.exhausted .quota-val { color: var(--muted); }
   .track {
     height: 6px;
     border-radius: 999px;
@@ -1147,6 +1175,7 @@ DASHBOARD_HTML = r"""<!doctype html>
   .fill.ok { background: var(--ok); }
   .fill.warn { background: var(--warn); }
   .fill.err { background: var(--err); }
+  .quota-item.exhausted .fill { background: var(--muted); }
 
   /* Delayed Requests / Sleep-Mode Inbox */
   .inbox-grid {
@@ -1680,7 +1709,7 @@ function healthFontFamily(state, streak, cutoffExpired) {
   return "'Redaction 20', serif";
 }
 
-// Subtle 4x4 Ordered Bayer-Dithered Bottom-Corner Melt (organic hyperbolic feather + gentle drift)
+// Subtle 4x4 Ordered Bayer-Dithered Bottom-Corner Blobs (compact 3-lobe metaballs, gently drifting)
 function drawBgDither() {
   const canvas = document.getElementById('bgDither');
   if (!canvas) return;
@@ -1703,12 +1732,11 @@ function drawBgDither() {
   const dotG = Math.round(paper[1] + (ink[1] - paper[1]) * 0.15);
   const dotB = Math.round(paper[2] + (ink[2] - paper[2]) * 0.15);
 
-  // Bottom corners only: smooth hyperbolic reach in 2px cells (no circular cutout edge)
-  const rx = Math.min(w * 0.28, 185);
-  const ry = Math.min(h * 0.32, 155);
-  const invRx = rx > 0 ? 1.0 / rx : 0;
-  const invRy = ry > 0 ? 1.0 / ry : 0;
+  // Compact bottom-corner metaball reach in 2px cells (stays small and organic, never square/circular)
+  const rx = Math.min(w * 0.16, 105);
+  const ry = Math.min(h * 0.19, 95);
   const p = DITHER_PHASE;
+  const halfW = w * 0.5;
 
   for (let y = 0; y < h; y++) {
     const dy = h - 1 - y;
@@ -1721,19 +1749,22 @@ function drawBgDither() {
       continue;
     }
     const by = BAYER4[y & 3];
-    const fyBase = 1.0 - dy * invRy;
     for (let x = 0; x < w; x++) {
       const idx = rowOff + x * 4;
       const dx = Math.min(x, w - 1 - x);
       if (dx < rx) {
-        const fxBase = 1.0 - dx * invRx;
-        // Soft multi-wave warp breaks any geometric arc so dots dissolve organically
-        const sway = Math.sin(dx * 0.042 - p) * 0.08 + Math.cos(dy * 0.052 + p * 0.72) * 0.07;
-        const fx = Math.max(0, Math.min(1, fxBase + sway * fyBase));
-        const fy = Math.max(0, Math.min(1, fyBase - sway * 0.65 * fxBase));
-        const ripple = 0.88 + Math.sin(dx * 0.035 + dy * 0.03 - p * 0.9) * 0.12;
-        const melt = fx * fx * fy * fy * Math.sqrt(fx * fy);
-        const tone = melt * 0.28 * ripple;
+        const ph = x < halfW ? p * 0.85 : p * 0.85 + 1.8;
+        // 3 overlapping drifting Gaussian lobes form an organic pooling blob
+        const x1 = (dx - rx * (0.06 + 0.04 * Math.sin(ph))) / (rx * 0.48);
+        const y1 = (dy - ry * (0.05 + 0.04 * Math.cos(ph * 0.8))) / (ry * 0.44);
+        const x2 = (dx - rx * (0.34 + 0.07 * Math.cos(ph * 0.7))) / (rx * 0.38);
+        const y2 = (dy - ry * (0.03 + 0.05 * Math.sin(ph * 1.1))) / (ry * 0.27);
+        const x3 = (dx - rx * (0.04 + 0.05 * Math.sin(ph * 1.2))) / (rx * 0.27);
+        const y3 = (dy - ry * (0.32 + 0.07 * Math.sin(ph * 0.65))) / (ry * 0.36);
+        const field = Math.exp(-(x1 * x1 + y1 * y1) * 1.9) * 0.85
+                    + Math.exp(-(x2 * x2 + y2 * y2) * 2.2) * 0.52
+                    + Math.exp(-(x3 * x3 + y3 * y3) * 2.2) * 0.48;
+        const tone = Math.min(0.28, field * 0.23);
         if (tone > by[x & 3]) {
           data[idx] = dotR; data[idx + 1] = dotG; data[idx + 2] = dotB; data[idx + 3] = 255;
           continue;
@@ -1745,13 +1776,45 @@ function drawBgDither() {
   ctx.putImageData(img, 0, 0);
 }
 
-function renderMeter(label, pct, detail) {
+const AGENT_SVGS = {
+  gemini: '<svg class="agent-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10z"/></svg>',
+  claude: '<svg class="agent-icon" viewBox="0 0 24 24" aria-hidden="true"><g stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><line x1="12" y1="3" x2="12" y2="21"/><line x1="3.4" y1="9.2" x2="20.6" y2="14.8"/><line x1="6.7" y1="19.3" x2="17.3" y2="4.7"/><line x1="17.3" y1="19.3" x2="6.7" y2="4.7"/><line x1="20.6" y1="9.2" x2="3.4" y2="14.8"/></g></svg>',
+  openai: '<svg class="agent-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9A5.98 5.98 0 0 0 13.26 24a6.06 6.06 0 0 0 5.77-4.21 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.75-7.07zm-9.02 12.61a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5zm-9.66-4.13a4.47 4.47 0 0 1-.53-3.01l.14.09 4.78 2.75a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06l-4.84 2.79a4.5 4.5 0 0 1-6.14-1.64zM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.83-2.79A4.5 4.5 0 0 1 2.34 7.9zm16.6 3.85-5.84-3.38 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.49 4.49 0 0 1-.68 8.1v-5.67a.79.79 0 0 0-.4-.68zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.66zM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.8.8 0 0 0-.39.68zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5z"/></svg>',
+};
+
+function agentIconsHtml(name) {
+  const s = String(name || '').toLowerCase();
+  const icons = [];
+  if (s.includes('gemini')) icons.push(AGENT_SVGS.gemini);
+  if (s.includes('claude')) icons.push(AGENT_SVGS.claude);
+  if (s.includes('gpt') || s.includes('codex') || s.includes('openai')) icons.push(AGENT_SVGS.openai);
+  return icons.length ? `<span class="agent-icons">${icons.join('')}</span>` : '';
+}
+
+function formatAgyPoolLabel(rawName) {
+  let name = String(rawName || 'Pool').trim();
+  name = name.replace(/^antigravity\s+/i, '').replace(/\s+models?$/i, '').replace(/\s+and\s+/i, ' & ').trim();
+  return `${name} (agy)`;
+}
+
+function formatProviderLabel(rawName) {
+  const s = String(rawName || 'Provider').trim();
+  if (/^codex$/i.test(s)) return 'Codex';
+  if (/^claude$/i.test(s)) return 'Claude';
+  if (/^gemini$/i.test(s)) return 'Gemini';
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function renderMeter(label, pct, detail, opts) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   const cls = tierClass(clamped);
+  const exhausted = Boolean(opts && opts.exhausted);
+  const icons = agentIconsHtml(label);
+  const titleAttr = exhausted ? ' title="Weekly quota exhausted"' : '';
   return `
-    <div class="quota-item">
+    <div class="quota-item${exhausted ? ' exhausted' : ''}"${titleAttr}>
       <div class="quota-line">
-        <span class="quota-name">${esc(label)}</span>
+        <span class="quota-name">${icons}<span>${esc(label)}</span></span>
         <span class="quota-val ${cls}">${clamped}%${detail ? ' · ' + esc(detail) : ''}</span>
       </div>
       <div class="track" role="meter" aria-label="${esc(label)}" aria-valuenow="${clamped}" aria-valuemin="0" aria-valuemax="100">
@@ -2043,33 +2106,66 @@ async function fetchState() {
   document.getElementById('usageMeta').textContent =
     d.usage.updated_at ? 'Updated ' + formatTime(d.usage.updated_at, d.now) : 'Polling';
   document.getElementById('usageMeta').title = formatTime(d.usage.updated_at);
-  let uHtml = '';
+  const weeklyMeters = [];
+  const shortMeters = [];
+  const otherMeters = [];
+  const statusNotes = [];
+  const weeklyExhausted = new Set();
+
   const agy = d.usage.antigravity || {};
   if (agy.status === 'ok' && Array.isArray(agy.groups)) {
     for (const g of agy.groups) {
+      const label = formatAgyPoolLabel(g.name || 'Pool');
+      const poolKey = 'agy:' + label.toLowerCase();
       for (const b of (g.buckets || [])) {
         const pct = (b.remaining_fraction ?? 0) * 100;
-        uHtml += renderMeter(`Antigravity ${g.name || 'pool'} (${b.window || b.label || 'bucket'})`,
-          pct, resetLabel(b.reset_time, d.now));
+        const win = String(b.window || b.label || '').toLowerCase();
+        const detail = resetLabel(b.reset_time, d.now);
+        if (/week|7d/.test(win)) {
+          if (Math.round(pct) <= 0) weeklyExhausted.add(poolKey);
+          weeklyMeters.push({ poolKey, label, pct, detail });
+        } else if (/5h|hour|short/.test(win)) {
+          shortMeters.push({ poolKey, label, pct, detail });
+        } else {
+          otherMeters.push({ poolKey, label: win ? `${label} (${win})` : label, pct, detail });
+        }
       }
     }
   } else {
-    uHtml += `<p class="muted mono" style="font-size:12px;">Antigravity: ${esc(agy.status || 'n/a')}${agy.reason ? ' (' + esc(agy.reason) + ')' : ''}</p>`;
+    statusNotes.push(`<p class="muted mono" style="font-size:12px;">Antigravity: ${esc(agy.status || 'n/a')}${agy.reason ? ' (' + esc(agy.reason) + ')' : ''}</p>`);
   }
   const cb = d.usage.codexbar || {};
   if (cb.status === 'ok' && Array.isArray(cb.providers)) {
     for (const p of cb.providers) {
       if (agy.status === 'ok' && String(p.provider || '').toLowerCase() === 'antigravity') continue;
-      if (p.primary && p.primary.remaining !== undefined) {
-        uHtml += renderMeter(`${p.provider} 5h window`, p.primary.remaining, resetLabel(p.primary.resets_at, d.now));
-      }
+      const label = formatProviderLabel(p.provider || 'Provider');
+      const poolKey = 'cb:' + label.toLowerCase();
       if (p.secondary && p.secondary.remaining !== undefined) {
-        uHtml += renderMeter(`${p.provider} 7d window`, p.secondary.remaining, resetLabel(p.secondary.resets_at, d.now));
+        if (Math.round(p.secondary.remaining) <= 0) weeklyExhausted.add(poolKey);
+        weeklyMeters.push({ poolKey, label, pct: p.secondary.remaining, detail: resetLabel(p.secondary.resets_at, d.now) });
+      }
+      if (p.primary && p.primary.remaining !== undefined) {
+        shortMeters.push({ poolKey, label, pct: p.primary.remaining, detail: resetLabel(p.primary.resets_at, d.now) });
       }
     }
   } else {
-    uHtml += `<p class="muted mono" style="font-size:12px;">CodexBar: ${esc(cb.status || 'n/a')}${cb.reason ? ' (' + esc(cb.reason) + ')' : ''}</p>`;
+    statusNotes.push(`<p class="muted mono" style="font-size:12px;">CodexBar: ${esc(cb.status || 'n/a')}${cb.reason ? ' (' + esc(cb.reason) + ')' : ''}</p>`);
   }
+
+  let uHtml = '';
+  if (weeklyMeters.length) {
+    uHtml += `<div class="quota-group"><div class="quota-group-label">Weekly</div>` +
+      weeklyMeters.map(m => renderMeter(m.label, m.pct, m.detail)).join('') + `</div>`;
+  }
+  if (shortMeters.length) {
+    uHtml += `<div class="quota-group"><div class="quota-group-label">5-hour</div>` +
+      shortMeters.map(m => renderMeter(m.label, m.pct, m.detail, { exhausted: weeklyExhausted.has(m.poolKey) })).join('') + `</div>`;
+  }
+  if (otherMeters.length) {
+    uHtml += `<div class="quota-group">` +
+      otherMeters.map(m => renderMeter(m.label, m.pct, m.detail)).join('') + `</div>`;
+  }
+  uHtml += statusNotes.join('');
   document.getElementById('usageBox').innerHTML = uHtml || '<p class="muted">No quota data yet.</p>';
 
   renderRequests(d.delayed_requests || [], st);
