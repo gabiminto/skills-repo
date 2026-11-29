@@ -717,9 +717,6 @@ DASHBOARD_HTML = r"""<!doctype html>
     --warn-soft: rgba(166, 91, 0, 0.11);
     --err: #b42318;
     --err-soft: rgba(180, 35, 24, 0.11);
-    --dither-light: #16181a;
-    --dither-mid: #8b8579;
-    --dither-dark: #faf7f0;
 
     --font-display: 'Funnel Display', -apple-system, sans-serif;
     --display-track: -0.07em;
@@ -746,9 +743,6 @@ DASHBOARD_HTML = r"""<!doctype html>
       --warn-soft: rgba(233, 180, 76, 0.14);
       --err: #ee6c62;
       --err-soft: rgba(238, 108, 98, 0.14);
-      --dither-light: #ece7dc;
-      --dither-mid: #5b6169;
-      --dither-dark: #171a1e;
     }
   }
 
@@ -770,9 +764,6 @@ DASHBOARD_HTML = r"""<!doctype html>
     --warn-soft: rgba(233, 180, 76, 0.14);
     --err: #ee6c62;
     --err-soft: rgba(238, 108, 98, 0.14);
-    --dither-light: #ece7dc;
-    --dither-mid: #5b6169;
-    --dither-dark: #171a1e;
   }
 
   :root[data-theme="light"] { color-scheme: light; }
@@ -914,20 +905,30 @@ DASHBOARD_HTML = r"""<!doctype html>
     overflow: hidden;
     background: var(--ink);
     color: var(--bg);
+    transition: transform 140ms ease, background-color 150ms ease;
   }
-  .btn-primary::after {
+  .btn-primary::before {
     content: '';
     position: absolute;
     inset: 0;
     pointer-events: none;
-    opacity: 0.14;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect x='0' y='0' width='1' height='1' fill='%23888'/%3E%3Crect x='2' y='2' width='1' height='1' fill='%23888'/%3E%3C/svg%3E");
-    transition: opacity 160ms ease;
+    background-color: var(--bg);
+    opacity: 0.16;
+    -webkit-mask-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect x='0' y='0' width='1.5' height='1.5' fill='%23000'/%3E%3Crect x='2' y='2' width='1.5' height='1.5' fill='%23000'/%3E%3C/svg%3E"),
+      linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.35) 36%, transparent 68%);
+    -webkit-mask-size: 4px 4px, 100% 100%;
+    -webkit-mask-composite: source-in;
+    mask-image:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect x='0' y='0' width='1.5' height='1.5' fill='%23000'/%3E%3Crect x='2' y='2' width='1.5' height='1.5' fill='%23000'/%3E%3C/svg%3E"),
+      linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.35) 36%, transparent 68%);
+    mask-size: 4px 4px, 100% 100%;
+    mask-composite: intersect;
+    transition: opacity 180ms ease;
   }
-  .btn-primary:hover::after {
-    opacity: 0.34;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect x='0' y='0' width='2' height='1' fill='%23888'/%3E%3Crect x='2' y='2' width='2' height='1' fill='%23888'/%3E%3Crect x='1' y='3' width='1' height='1' fill='%23888'/%3E%3C/svg%3E");
-  }
+  .btn-primary:hover { opacity: 1; }
+  .btn-primary:hover::before { opacity: 0.34; }
+  .btn-primary:active { transform: translateY(0.5px); }
   .btn-danger {
     background: var(--err-soft);
     color: var(--err);
@@ -1008,19 +1009,6 @@ DASHBOARD_HTML = r"""<!doctype html>
     color: var(--muted);
   }
 
-  /* Subtle 4x4 Bayer-Dithered Live Telemetry Strip inside Overview */
-  .dither-strip-wrap {
-    margin: -4px 0 18px;
-    border-radius: 10px;
-    overflow: hidden;
-    background: var(--surface);
-  }
-  #ditherBanner {
-    width: 100%;
-    height: 54px;
-    display: block;
-    image-rendering: pixelated;
-  }
 
   .hero-metrics {
     display: flex;
@@ -1369,9 +1357,6 @@ DASHBOARD_HTML = r"""<!doctype html>
         <span class="meta-caption" id="syncStamp">Syncing...</span>
       </div>
 
-      <div class="dither-strip-wrap">
-        <canvas id="ditherBanner" width="320" height="27" aria-hidden="true"></canvas>
-      </div>
 
       <div class="hero-metrics">
         <div>
@@ -1508,7 +1493,6 @@ let LAST_DATA = null;
 let LEFT_TAB = 'message_board';
 let COMPOSER_MODE = 'reply';
 let EDITING_ID = null;
-let DITHER_PHASE = 0;
 
 const BAYER4 = [
   [0/16,  8/16,  2/16, 10/16],
@@ -1540,7 +1524,6 @@ function setTheme(mode) {
     if (el) el.classList.toggle('active', m === mode);
   });
   drawBgDither();
-  drawDitherBanner();
 }
 (function initTheme() {
   let saved = 'auto';
@@ -1660,13 +1643,13 @@ function healthFontFamily(state, streak, cutoffExpired) {
   return "'Redaction 20', serif";
 }
 
-// Restrained 4x4 Ordered Bayer-Dithered Background & Activity Horizon
+// Subtle 4x4 Ordered Bayer-Dithered Corner Vignette (strictly in outer viewport corners)
 function drawBgDither() {
   const canvas = document.getElementById('bgDither');
   if (!canvas) return;
-  const cell = 3;
-  const w = Math.max(120, Math.ceil(window.innerWidth / cell));
-  const h = Math.max(90, Math.ceil(window.innerHeight / cell));
+  const cell = 2;
+  const w = Math.max(160, Math.ceil(window.innerWidth / cell));
+  const h = Math.max(120, Math.ceil(window.innerHeight / cell));
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
@@ -1677,70 +1660,42 @@ function drawBgDither() {
   const s = getComputedStyle(document.documentElement);
   const paper = hexToRgb(s.getPropertyValue('--dither-paper'));
   const ink = hexToRgb(s.getPropertyValue('--dither-ink'));
-  const st = LAST_DATA?.status?.state || 'interactive';
-  const drift = DITHER_PHASE * (st === 'running_wave' ? 0.35 : 0.14);
 
-  // Confine dithering strictly to the outer ~12% screen margins (0 in center)
-  const edgeDotR = Math.round(paper[0] + (ink[0] - paper[0]) * 0.22);
-  const edgeDotG = Math.round(paper[1] + (ink[1] - paper[1]) * 0.22);
-  const edgeDotB = Math.round(paper[2] + (ink[2] - paper[2]) * 0.22);
+  // Whisper-soft dot ink blended gently into the matte paper background
+  const dotR = Math.round(paper[0] + (ink[0] - paper[0]) * 0.14);
+  const dotG = Math.round(paper[1] + (ink[1] - paper[1]) * 0.14);
+  const dotB = Math.round(paper[2] + (ink[2] - paper[2]) * 0.14);
+
+  // Compact corner radius in 2px cells — stays tucked in the 4 corners, clear of main content
+  const r = Math.min(w * 0.18, h * 0.24, 110);
+  const invR = r > 0 ? 1.0 / r : 0;
 
   for (let y = 0; y < h; y++) {
-    const yn = y / h;
-    for (let x = 0; x < w; x++) {
-      const xn = x / w;
-      const distFromEdge = Math.min(xn, 1.0 - xn);
-      // Smoothly ramp from 0 at 14% inward to peak right at the outer viewport edge
-      const edgeMask = Math.max(0, 1.0 - distFromEdge / 0.14);
-      const smoothEdge = edgeMask * edgeMask * (3.0 - 2.0 * edgeMask);
-      const wave = 0.78 + Math.sin(yn * 5.0 - drift) * 0.22;
-      const tone = Math.min(0.32, smoothEdge * 0.32 * wave);
-      const t = BAYER4[y & 3][x & 3];
-      const idx = (y * w + x) * 4;
-      if (tone > t) {
-        data[idx] = edgeDotR; data[idx + 1] = edgeDotG; data[idx + 2] = edgeDotB;
-      } else {
-        data[idx] = paper[0]; data[idx + 1] = paper[1]; data[idx + 2] = paper[2];
+    const dy = Math.min(y, h - 1 - y);
+    const rowOff = y * w * 4;
+    if (dy >= r) {
+      for (let x = 0; x < w; x++) {
+        const idx = rowOff + x * 4;
+        data[idx] = paper[0]; data[idx + 1] = paper[1]; data[idx + 2] = paper[2]; data[idx + 3] = 255;
       }
-      data[idx + 3] = 255;
+      continue;
     }
-  }
-  ctx.putImageData(img, 0, 0);
-}
-
-function drawDitherBanner() {
-  const canvas = document.getElementById('ditherBanner');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const w = canvas.width, h = canvas.height;
-  const img = ctx.createImageData(w, h);
-  const data = img.data;
-  const s = getComputedStyle(document.documentElement);
-  const dark = hexToRgb(s.getPropertyValue('--dither-dark'));
-  const mid = hexToRgb(s.getPropertyValue('--dither-mid'));
-  const light = hexToRgb(s.getPropertyValue('--dither-light'));
-  const accent = hexToRgb(s.getPropertyValue('--accent'));
-
-  const st = LAST_DATA?.status?.state || 'interactive';
-  const speed = st === 'running_wave' ? 1.5 : (st === 'sleeping' ? 0.35 : 0.75);
-  const alertMode = st === 'circuit_open';
-
-  for (let y = 0; y < h; y++) {
-    const yn = y / h;
+    const by = BAYER4[y & 3];
     for (let x = 0; x < w; x++) {
-      const xn = x / w;
-      const wave =
-        Math.sin(xn * 11.0 - DITHER_PHASE * speed) * 0.28 +
-        Math.cos(xn * 23.0 + DITHER_PHASE * speed * 0.6) * 0.14 +
-        0.52;
-      const dist = Math.max(0, 1 - Math.abs(yn - wave) * 2.2);
-      const lum = Math.max(0, Math.min(1, dist * (0.85 - Math.abs(xn - 0.5) * 0.55)));
-      const t = BAYER4[y & 3][x & 3];
-      let rgb = dark;
-      if (lum > 0.66 && lum > t) rgb = alertMode ? accent : light;
-      else if (lum > 0.22 && lum * 1.15 > t) rgb = mid;
-      const idx = (y * w + x) * 4;
-      data[idx] = rgb[0]; data[idx+1] = rgb[1]; data[idx+2] = rgb[2]; data[idx+3] = 255;
+      const idx = rowOff + x * 4;
+      const dx = Math.min(x, w - 1 - x);
+      if (dx < r) {
+        const dist = Math.hypot(dx, dy) * invR;
+        if (dist < 1.0) {
+          const f = 1.0 - dist;
+          const tone = f * f * f * 0.28;
+          if (tone > by[x & 3]) {
+            data[idx] = dotR; data[idx + 1] = dotG; data[idx + 2] = dotB; data[idx + 3] = 255;
+            continue;
+          }
+        }
+      }
+      data[idx] = paper[0]; data[idx + 1] = paper[1]; data[idx + 2] = paper[2]; data[idx + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
@@ -2068,8 +2023,6 @@ async function fetchState() {
 
   renderWaves(d.metrics || []);
   renderDocs();
-  drawBgDither();
-  drawDitherBanner();
 }
 
 async function bumpCutoff(mins) {
@@ -2106,21 +2059,10 @@ async function refreshUsage() {
   fetchState();
 }
 
-const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-function tickDither() {
-  if (!prefersReduced) {
-    DITHER_PHASE += 0.035;
-    drawBgDither();
-    drawDitherBanner();
-    requestAnimationFrame(tickDither);
-  }
-}
-
 window.addEventListener('resize', drawBgDither);
 drawBgDither();
 fetchState();
 setInterval(fetchState, 5000);
-if (!prefersReduced) requestAnimationFrame(tickDither);
 </script>
 </body>
 </html>
