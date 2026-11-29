@@ -154,6 +154,11 @@ if [[ "$ACTION" == "uninstall" ]]; then
     [[ "$QUIET" -eq 1 ]] && CFG_UNLINK_ARGS+=(--quiet)
     python3 "${REPO_DIR}/scripts/manage-configs.py" "${CFG_UNLINK_ARGS[@]}"
   fi
+  if [[ -f "${REPO_DIR}/scripts/sync-fonts.py" ]] && command -v python3 >/dev/null 2>&1; then
+    FONT_UN_ARGS=(--repo-root "$REPO_DIR" uninstall)
+    [[ "$QUIET" -eq 1 ]] && FONT_UN_ARGS+=(--quiet)
+    python3 "${REPO_DIR}/scripts/sync-fonts.py" "${FONT_UN_ARGS[@]}"
+  fi
   exit 0
 fi
 
@@ -277,6 +282,14 @@ if [[ "$SKIP_CONFIGS" -eq 0 && -f "${REPO_DIR}/scripts/manage-configs.py" ]] && 
   [[ "$MODE" == "copy" ]] && CFG_ARGS+=(--copy)
   [[ "$QUIET" -eq 1 ]] && CFG_ARGS+=(--quiet)
   python3 "${REPO_DIR}/scripts/manage-configs.py" "${CFG_ARGS[@]}"
+fi
+
+# 8. Install bundled open-source fonts from fonts/ into OS user fonts directory
+if [[ -d "${REPO_DIR}/fonts" && -f "${REPO_DIR}/scripts/sync-fonts.py" ]] && command -v python3 >/dev/null 2>&1; then
+  FONT_ARGS=(--repo-root "$REPO_DIR" install)
+  [[ "$MODE" == "copy" ]] && FONT_ARGS+=(--copy)
+  [[ "$QUIET" -eq 1 ]] && FONT_ARGS+=(--quiet)
+  python3 "${REPO_DIR}/scripts/sync-fonts.py" "${FONT_ARGS[@]}"
 fi
 
 if [[ "$QUIET" -eq 0 ]]; then
