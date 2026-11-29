@@ -1,46 +1,52 @@
-# Frontend Craft Stack Reference
+# Frontend Craft Stack & Component Recipes
 
-Use this reference when deciding which library fits a specific UI job or when running targeted design-review passes.
+Concrete component patterns synthesized from the curated UI stack (`shadcn/ui`, `Radix UI`, `Tailwind CSS`, `Tabler Icons`, `Sonner`, `Vaul`, `cmdk`, `Recharts`, `Tremor`, `Magic UI`, `Mantine`, `daisyUI`, `Storybook`, `Impeccable`, `Anthropic frontend-design`) and companion skills (`shadcn`, `ui-design-brain`, `web-design-guidelines`).
 
-## 1. Design Craft and Review Playbooks
+## 1. Companion Skill Division of Labor
 
-- **Impeccable** (`https://github.com/pbakaus/impeccable`): Surface modes (`Persuade`, `Operate`, `Read`, `Experience`), steering verbs (`bolder`, `quieter`, `distill`, `colorize`, `typeset`, `layout`, `animate`, `delight`, `critique`, `audit`, `polish`, `harden`, `clarify`, `adapt`, `optimize`, `onboard`), `PRODUCT.md` / `DESIGN.md` context files, OKLCH palettes, and deterministic anti-slop checks.
-- **Anthropic Frontend Design** (`https://github.com/anthropics/skills`): Plan-first token brief (4-6 named colors, typeface roles, layout sketch) before coding; spend boldness in one place; remove one unneeded accessory before shipping; enforce responsive, accessible, reduced-motion quality floor.
+| Skill | Responsibility | Guardrail |
+| :--- | :--- | :--- |
+| **`frontend-craft`** | Aesthetic direction (minimal two-tone palette, ordered Bayer dithering, bundled SIL OFL typography, tonal surface restraint) | Owns look, palette, dithering, and font rules |
+| **`shadcn`** | Real `shadcn/ui` CLI workflow (`info --json`, `docs`, `add --dry-run`), CVA variants, Radix/Base UI composition | Keep `frontend-craft` semantic tokens and tonal surfaces (no harsh borders) |
+| **`ui-design-brain`** | 60+ component ergonomics (8px grid, single primary CTA per section, sticky right-aligned tables, skeleton states, no rainbow badges) | Apply `frontend-craft` fonts & two-tone tokens rather than generic SaaS blue |
+| **`web-design-guidelines`** | Final `file:line` accessibility, contrast, spacing, and interaction audit | Run once after build, fix in one batch |
 
-## 2. Styling and Component Systems
+## 2. Modern Surface & Anti-Clutter Rules
 
-| Role | Default Choice | Escape Hatch | When to Switch |
-| :--- | :--- | :--- | :--- |
-| Utility styling | **Tailwind CSS** (`tailwindlabs/tailwindcss`) | None (pair with CSS custom properties) | Always keep tokens in CSS variables so light/dark theming stays clean |
-| Headless accessibility | **Radix UI Primitives** (`radix-ui/primitives`) | None | Never hand-roll focus traps, roving tabindex, or ARIA dialog/menu logic |
-| React component layer | **shadcn/ui** (`shadcn-ui/ui`) | **Mantine** (`mantinedev/mantine`) | Switch to Mantine for dense internal/enterprise apps needing 100+ prebuilt hooks, multi-selects, date ranges, and complex forms |
-| Non-React / lightweight HTML | **Tailwind CSS** + semantic CSS vars | **daisyUI** (`saadeghi/daisyui`) | Switch to daisyUI for fast themed prototypes or server-rendered HTML without React |
+- **Tonal separation, not boxed rectangles:** Use 2–3 close tonal levels (`--bg` canvas, `--surface` elevated region, `--surface-subtle` inset control) with `10px–14px` radii. Reserve `1px` borders for interactive inputs and whisper-quiet row dividers (`opacity 0.08–0.12`).
+- **One primary CTA per section:** Use verb-first labels (`Queue request`, `Set end time`, `Save changes`), never vague `Submit`.
+- **Restrained badges:** Max 1–2 words, muted tonal fill instead of bright rainbow borders.
+- **Ordered dithering:** Use a real 4×4 Bayer dithered `<canvas>` as a commanding hero visual on `Persuade`/`Experience` pages, or a quiet, compact live dithered activity/telemetry strip on `Operate` dashboards.
 
-## 3. Interaction Micro-Primitives
+## 3. Concrete Component Recipes
 
-- **Sonner** (`emilkowalski/sonner`): Use for transient feedback (save confirmations, undo actions, async `toast.promise` states). Keep copy short and avoid stacking more than 3 visible toasts.
-- **Vaul** (`emilkowalski/vaul`): Use for mobile sheets, filter drawers, and contextual actions on narrow viewports instead of centered modals that clip behind mobile keyboards.
-- **cmdk** (`dip/cmdk`): Use for `Cmd+K` / `Ctrl+K` command palettes, quick-jump search, and keyboard-driven workflows in `Operate` apps.
-- **Magic UI** (`magicuidesign/magicui`): Use at most 1-2 animated signature pieces (for example, a subtle border beam, bento reveal, or dither background) on `Persuade` or `Experience` pages. Respect `prefers-reduced-motion` and skip on `Operate` dashboards.
+- **Styling & layout (`tailwindcss` + `shadcn`):**
+  - Use `flex flex-col gap-4` (not `space-y-4`), `size-10` (not `w-10 h-10`), `truncate`, and `cn()` for conditional classes.
+  - Never hardcode raw color utilities (`bg-blue-500`, `text-emerald-600`) inside components; always bind to semantic CSS variables (`bg-surface`, `text-muted-foreground`, `bg-primary`).
+- **Forms (`shadcn` + `radix-ui/primitives`):**
+  - Wrap controls in `FieldGroup` → `Field` → `FieldLabel` + control + `FieldDescription` with `data-invalid` / `aria-invalid` on error.
+  - Use `ToggleGroup` + `ToggleGroupItem` for 2–5 mutually exclusive options (e.g., theme mode or response mode) instead of manually styled button loops.
+- **Overlays & mobile ergonomics (`vaul` + `radix-ui/primitives`):**
+  - Use `Dialog` for centered confirmations (always include `DialogTitle`), `Sheet` (`320–480px`) for desktop side panels, and `Vaul` bottom-sheet `Drawer` on mobile (`390px`) with `env(safe-area-inset-bottom)`.
+- **Feedback & command (`sonner` + `cmdk`):**
+  - Use `toast()` / `toast.promise()` from **Sonner** for transient confirmations (auto-dismiss 4–6s, undo on destructive actions, max 3 visible).
+  - Use **cmdk** inside a `Dialog` for `Cmd+K` quick actions on `Operate` surfaces.
+- **Data visualization & icons (`recharts`, `tremor`, `tabler-icons`):**
+  - Wrap **Recharts** in responsive containers (or `shadcn` `Chart`) with `font-variant-numeric: tabular-nums` and accessible tooltips; use **Tremor** for fast KPI sparklines and bar lists.
+  - Use **Tabler Icons** (`@tabler/icons-react`) at `stroke={1.5}` or `1.75`; inside buttons pass `data-icon="inline-start"` without manual `w-4 h-4` overrides.
+- **Escape hatches (`mantine`, `daisyui`, `magicui`, `storybook`):**
+  - Pick **one** primary component system per app — never mix Mantine, daisyUI, and shadcn/ui together.
+  - Use **Magic UI** at most 1–2 focal accents on `Persuade`/`Experience` pages (respect `prefers-reduced-motion`).
+  - Use **Storybook** to verify `default`, `loading`, `empty`, `error`, `disabled`, dark/light, and `390px` mobile states in isolation.
 
-## 4. Data Visualization and Icons
+## 4. Curated Open-Source Typography Roles
 
-- **Recharts** (`recharts/recharts`): Default for custom, responsive SVG line, area, bar, and composed charts in React. Always format axes/tooltips clearly and use tabular numerals (`font-variant-numeric: tabular-nums`).
-- **Tremor** (`tremorlabs/tremor`): Default for fast analytics dashboards (KPI metric cards, delta badges, sparklines, bar lists) built on Tailwind, Radix, and Recharts.
-- **Tabler Icons** (`tabler/tabler-icons`): Default icon set across navigation, actions, and empty states. Standardize size (`16px`/`20px`) and stroke width (`1.75` or `2`) per surface so icons never look mismatched.
-
-## 5. Curated Open-Source Typography Roles
-
-| Role | Fonts | Package / Source | Styling & Guardrails |
+| Role | Fonts | Source | Styling & Guardrails |
 | :--- | :--- | :--- | :--- |
 | General Headers & Heroes | **Funnel Display** | Bundled in `fonts/funnel-display/` | Default primary display face; tighten tracking to `-0.07em` (`-0.08em` to `-0.06em`) |
 | Dynamic Editorial Display | **Redaction (0, 10, 20, 35, 50, 70, 100)** | Bundled in `fonts/redaction/` | Favor `Redaction 35`–`50` for legible texture; avoid `70`/`100` unless intentional unreadability is necessary; must dynamically shift at least one step clearer and one step more degraded from a semantically matching content state (never a direct font control) |
 | Display Serif Alternative | **Bagnard** | Bundled in `fonts/bagnard/` (`sebsan/Bagnard`) | Sculptural carved display serif |
-| Pixel / Technical Mono | **Departure Mono**, **Geist Pixel**, **Geist Mono** | Bundled in `fonts/{departure-mono,geist-pixel,geist-mono}/` | Telemetry, callouts, schematics, tables, specs |
+| Pixel / Technical Mono | **Departure Mono**, **Geist Pixel**, **Geist Mono** | Bundled in `fonts/{departure-mono,geist-pixel,geist-mono}/` | Telemetry, quiet status metadata, tables, specs |
 | Optional Page Decoration | **Borges** | Bundled in `fonts/borges/` (`collletttivo/borges`) | Optional; lock `-0.08em`; never inline with or behind readable text — isolated page/background decoration only |
 | Sparing Accent Only | **Ribes** | Bundled in `fonts/ribes/` (SIL OFL) | Sparing display accents/tags only; never default body text |
-| Normal Body & Subtext | **Inter**, **Poppins**, **Buenard** | Homebrew `font-inter`, `font-poppins`, `font-buenard`; Google Fonts | Clean readable prose; use **Buenard** when serif body is needed |
-
-## 6. Isolation and Verification
-
-- **Storybook** (`storybookjs/storybook`): Build and verify shared components in isolation across every state (`default`, `hover/focus`, `loading`, `empty`, `error`, `disabled`, `dark`, `light`, and `390px` mobile) before integrating them into complex pages.
+| Normal Body & Subtext | **Inter**, **Poppins**, **Buenard** | Bundled in `fonts/{inter,poppins,buenard}/` | Clean readable prose; use **Buenard** when serif body is needed |

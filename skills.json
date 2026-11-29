@@ -111,6 +111,30 @@
       "mode": "single"
     },
     {
+      "name": "shadcn",
+      "type": "git",
+      "repo": "https://github.com/shadcn-ui/ui.git",
+      "ref": "main",
+      "subpath": "skills/shadcn",
+      "mode": "single"
+    },
+    {
+      "name": "ui-design-brain",
+      "type": "git",
+      "repo": "https://github.com/carmahhawwari/ui-design-brain.git",
+      "ref": "main",
+      "subpath": ".",
+      "mode": "single"
+    },
+    {
+      "name": "web-design-guidelines",
+      "type": "git",
+      "repo": "https://github.com/vercel-labs/agent-skills.git",
+      "ref": "main",
+      "subpath": "skills/web-design-guidelines",
+      "mode": "single"
+    },
+    {
       "name": "draw-icons",
       "type": "git",
       "repo": "https://github.com/ronykax/skills.git",
