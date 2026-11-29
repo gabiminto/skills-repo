@@ -1537,6 +1537,7 @@ let LAST_DATA = null;
 let LEFT_TAB = 'message_board';
 let COMPOSER_MODE = 'reply';
 let EDITING_ID = null;
+let DITHER_PHASE = 0;
 
 const BAYER4 = [
   [0/16,  8/16,  2/16, 10/16],
@@ -1679,7 +1680,7 @@ function healthFontFamily(state, streak, cutoffExpired) {
   return "'Redaction 20', serif";
 }
 
-// Subtle 4x4 Ordered Bayer-Dithered Corner Vignette (strictly in outer viewport corners)
+// Subtle 4x4 Ordered Bayer-Dithered Bottom-Corner Melt (organic hyperbolic feather + gentle drift)
 function drawBgDither() {
   const canvas = document.getElementById('bgDither');
   if (!canvas) return;
@@ -1698,18 +1699,21 @@ function drawBgDither() {
   const ink = hexToRgb(s.getPropertyValue('--dither-ink'));
 
   // Whisper-soft dot ink blended gently into the matte paper background
-  const dotR = Math.round(paper[0] + (ink[0] - paper[0]) * 0.14);
-  const dotG = Math.round(paper[1] + (ink[1] - paper[1]) * 0.14);
-  const dotB = Math.round(paper[2] + (ink[2] - paper[2]) * 0.14);
+  const dotR = Math.round(paper[0] + (ink[0] - paper[0]) * 0.15);
+  const dotG = Math.round(paper[1] + (ink[1] - paper[1]) * 0.15);
+  const dotB = Math.round(paper[2] + (ink[2] - paper[2]) * 0.15);
 
-  // Concave corner fillet radius in 2px cells — hugs edges and melts into the 4 corners
-  const r = Math.min(w * 0.24, h * 0.28, 150);
-  const invSpan = r > 0 ? 1.0 / (r * (Math.SQRT2 - 1.0)) : 0;
+  // Bottom corners only: smooth hyperbolic reach in 2px cells (no circular cutout edge)
+  const rx = Math.min(w * 0.28, 185);
+  const ry = Math.min(h * 0.32, 155);
+  const invRx = rx > 0 ? 1.0 / rx : 0;
+  const invRy = ry > 0 ? 1.0 / ry : 0;
+  const p = DITHER_PHASE;
 
   for (let y = 0; y < h; y++) {
-    const dy = Math.min(y, h - 1 - y);
+    const dy = h - 1 - y;
     const rowOff = y * w * 4;
-    if (dy >= r) {
+    if (dy >= ry) {
       for (let x = 0; x < w; x++) {
         const idx = rowOff + x * 4;
         data[idx] = paper[0]; data[idx + 1] = paper[1]; data[idx + 2] = paper[2]; data[idx + 3] = 255;
@@ -1717,19 +1721,22 @@ function drawBgDither() {
       continue;
     }
     const by = BAYER4[y & 3];
+    const fyBase = 1.0 - dy * invRy;
     for (let x = 0; x < w; x++) {
       const idx = rowOff + x * 4;
       const dx = Math.min(x, w - 1 - x);
-      if (dx < r) {
-        // Distance from inner fillet center (r, r): > r is the concave corner spandrel
-        const d = Math.hypot(r - dx, r - dy);
-        if (d > r) {
-          const f = Math.min(1.0, (d - r) * invSpan);
-          const tone = f * f * 0.30;
-          if (tone > by[x & 3]) {
-            data[idx] = dotR; data[idx + 1] = dotG; data[idx + 2] = dotB; data[idx + 3] = 255;
-            continue;
-          }
+      if (dx < rx) {
+        const fxBase = 1.0 - dx * invRx;
+        // Soft multi-wave warp breaks any geometric arc so dots dissolve organically
+        const sway = Math.sin(dx * 0.042 - p) * 0.08 + Math.cos(dy * 0.052 + p * 0.72) * 0.07;
+        const fx = Math.max(0, Math.min(1, fxBase + sway * fyBase));
+        const fy = Math.max(0, Math.min(1, fyBase - sway * 0.65 * fxBase));
+        const ripple = 0.88 + Math.sin(dx * 0.035 + dy * 0.03 - p * 0.9) * 0.12;
+        const melt = fx * fx * fy * fy * Math.sqrt(fx * fy);
+        const tone = melt * 0.28 * ripple;
+        if (tone > by[x & 3]) {
+          data[idx] = dotR; data[idx + 1] = dotG; data[idx + 2] = dotB; data[idx + 3] = 255;
+          continue;
         }
       }
       data[idx] = paper[0]; data[idx + 1] = paper[1]; data[idx + 2] = paper[2]; data[idx + 3] = 255;
@@ -2146,10 +2153,24 @@ async function refreshUsage() {
   fetchState();
 }
 
+const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let lastDitherTick = 0;
+function tickDither(ts) {
+  if (!prefersReduced) {
+    if (ts - lastDitherTick >= 65) {
+      lastDitherTick = ts;
+      DITHER_PHASE += 0.045;
+      drawBgDither();
+    }
+    requestAnimationFrame(tickDither);
+  }
+}
+
 window.addEventListener('resize', drawBgDither);
 drawBgDither();
 fetchState();
 setInterval(fetchState, 5000);
+if (!prefersReduced) requestAnimationFrame(tickDither);
 </script>
 </body>
 </html>
