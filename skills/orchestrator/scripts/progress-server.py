@@ -702,8 +702,8 @@ DASHBOARD_HTML = r"""<!doctype html>
     color-scheme: light dark;
     /* Calm tonal two-tone light surface (Paper) — no harsh borders */
     --bg: #f2ede4;
-    --surface: rgba(250, 247, 240, 0.90);
-    --surface-sub: rgba(235, 229, 217, 0.88);
+    --surface: #faf7f0;
+    --surface-sub: #ebe5d9;
     --dither-ink: #16181a;
     --dither-paper: #f2ede4;
     --seam: rgba(22, 24, 26, 0.08);
@@ -731,8 +731,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --bg: #101214;
-      --surface: rgba(23, 26, 30, 0.88);
-      --surface-sub: rgba(32, 36, 42, 0.88);
+      --surface: #171a1e;
+      --surface-sub: #20242a;
       --dither-ink: #ece7dc;
       --dither-paper: #101214;
       --seam: rgba(236, 231, 220, 0.08);
@@ -755,8 +755,8 @@ DASHBOARD_HTML = r"""<!doctype html>
   :root[data-theme="dark"] {
     color-scheme: dark;
     --bg: #101214;
-    --surface: rgba(23, 26, 30, 0.88);
-    --surface-sub: rgba(32, 36, 42, 0.88);
+    --surface: #171a1e;
+    --surface-sub: #20242a;
     --dither-ink: #ece7dc;
     --dither-paper: #101214;
     --seam: rgba(236, 231, 220, 0.08);
@@ -828,9 +828,7 @@ DASHBOARD_HTML = r"""<!doctype html>
     position: sticky;
     top: 0;
     z-index: 30;
-    background: color-mix(in srgb, var(--bg) 82%, transparent);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: var(--bg);
     padding: 18px 0 16px;
     display: flex;
     flex-wrap: wrap;
@@ -1098,24 +1096,25 @@ DASHBOARD_HTML = r"""<!doctype html>
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    gap: 10px;
+    gap: 12px;
     font-size: 13px;
     margin-bottom: 7px;
   }
-  .quota-val { font-family: var(--font-mono); font-size: 12.5px; font-weight: 500; }
+  .quota-name { min-width: 0; }
+  .quota-val { font-family: var(--font-mono); font-size: 12px; font-weight: 500; white-space: nowrap; flex-shrink: 0; }
   .quota-val.ok { color: var(--ok); }
   .quota-val.warn { color: var(--warn); }
   .quota-val.err { color: var(--err); }
-  .dither-meter {
-    width: 100%;
-    height: 12px;
-    display: block;
-    border-radius: 4px;
+  .track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--surface-sub);
     overflow: hidden;
   }
-  .dither-meter.ok { color: var(--ok); }
-  .dither-meter.warn { color: var(--warn); }
-  .dither-meter.err { color: var(--err); }
+  .fill { height: 100%; border-radius: 999px; transition: width 220ms ease; }
+  .fill.ok { background: var(--ok); }
+  .fill.warn { background: var(--warn); }
+  .fill.err { background: var(--err); }
 
   /* Delayed Requests / Sleep-Mode Inbox */
   .inbox-grid {
@@ -1340,19 +1339,6 @@ DASHBOARD_HTML = r"""<!doctype html>
 </head>
 <body>
 <canvas id="bgDither" aria-hidden="true"></canvas>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <pattern id="dither-track" width="8" height="8" patternUnits="userSpaceOnUse">
-      <rect x="0" y="0" width="2" height="2" fill="currentColor" opacity="0.24" />
-      <rect x="4" y="4" width="2" height="2" fill="currentColor" opacity="0.24" />
-    </pattern>
-    <pattern id="dither-fill" width="4" height="4" patternUnits="userSpaceOnUse">
-      <rect x="0" y="0" width="2" height="2" fill="currentColor" opacity="0.92" />
-      <rect x="2" y="2" width="2" height="2" fill="currentColor" opacity="0.92" />
-      <rect x="2" y="0" width="2" height="2" fill="currentColor" opacity="0.48" />
-    </pattern>
-  </defs>
-</svg>
 <div class="grain" aria-hidden="true"></div>
 <div class="toast-host" id="toastHost" aria-live="polite"></div>
 
@@ -1678,9 +1664,9 @@ function healthFontFamily(state, streak, cutoffExpired) {
 function drawBgDither() {
   const canvas = document.getElementById('bgDither');
   if (!canvas) return;
-  const cell = 4;
-  const w = Math.max(100, Math.ceil(window.innerWidth / cell));
-  const h = Math.max(80, Math.ceil(window.innerHeight / cell));
+  const cell = 3;
+  const w = Math.max(120, Math.ceil(window.innerWidth / cell));
+  const h = Math.max(90, Math.ceil(window.innerHeight / cell));
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
@@ -1692,26 +1678,27 @@ function drawBgDither() {
   const paper = hexToRgb(s.getPropertyValue('--dither-paper'));
   const ink = hexToRgb(s.getPropertyValue('--dither-ink'));
   const st = LAST_DATA?.status?.state || 'interactive';
-  const drift = DITHER_PHASE * (st === 'running_wave' ? 0.55 : 0.22);
+  const drift = DITHER_PHASE * (st === 'running_wave' ? 0.35 : 0.14);
+
+  // Confine dithering strictly to the outer ~12% screen margins (0 in center)
+  const edgeDotR = Math.round(paper[0] + (ink[0] - paper[0]) * 0.22);
+  const edgeDotG = Math.round(paper[1] + (ink[1] - paper[1]) * 0.22);
+  const edgeDotB = Math.round(paper[2] + (ink[2] - paper[2]) * 0.22);
 
   for (let y = 0; y < h; y++) {
     const yn = y / h;
     for (let x = 0; x < w; x++) {
       const xn = x / w;
-      const edgeX = Math.pow(Math.abs(xn - 0.5) * 2.0, 1.65);
-      const topFade = Math.max(0, 1.0 - yn * 2.2) * 0.44;
-      const bottomCorner = Math.max(0, (yn - 0.55) * 1.45) * edgeX * 0.48;
-      const contour =
-        Math.sin(xn * 6.5 + yn * 4.2 - drift) * 0.14 +
-        Math.cos(xn * 11.0 - yn * 7.5 + drift * 0.7) * 0.08;
-      const rawTone = edgeX * 0.52 + topFade * 1.15 + bottomCorner + contour * (0.4 + edgeX * 0.65);
-      const tone = Math.max(0, Math.min(0.48, rawTone));
+      const distFromEdge = Math.min(xn, 1.0 - xn);
+      // Smoothly ramp from 0 at 14% inward to peak right at the outer viewport edge
+      const edgeMask = Math.max(0, 1.0 - distFromEdge / 0.14);
+      const smoothEdge = edgeMask * edgeMask * (3.0 - 2.0 * edgeMask);
+      const wave = 0.78 + Math.sin(yn * 5.0 - drift) * 0.22;
+      const tone = Math.min(0.32, smoothEdge * 0.32 * wave);
       const t = BAYER4[y & 3][x & 3];
       const idx = (y * w + x) * 4;
       if (tone > t) {
-        data[idx]     = Math.round(paper[0] + (ink[0] - paper[0]) * 0.58);
-        data[idx + 1] = Math.round(paper[1] + (ink[1] - paper[1]) * 0.58);
-        data[idx + 2] = Math.round(paper[2] + (ink[2] - paper[2]) * 0.58);
+        data[idx] = edgeDotR; data[idx + 1] = edgeDotG; data[idx + 2] = edgeDotB;
       } else {
         data[idx] = paper[0]; data[idx + 1] = paper[1]; data[idx + 2] = paper[2];
       }
@@ -1762,16 +1749,16 @@ function drawDitherBanner() {
 function renderMeter(label, pct, detail) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   const cls = tierClass(clamped);
+  const shortDetail = detail ? detail.replace(/^resets\s+/i, '').replace(/T(\d{2}:\d{2}):\d{2}Z$/, ' $1Z') : '';
   return `
     <div class="quota-item">
       <div class="quota-line">
-        <span>${esc(label)}</span>
-        <span class="quota-val ${cls}">${clamped}%${detail ? ' · ' + esc(detail) : ''}</span>
+        <span class="quota-name">${esc(label)}</span>
+        <span class="quota-val ${cls}">${clamped}%${shortDetail ? ' · ' + esc(shortDetail) : ''}</span>
       </div>
-      <svg class="dither-meter ${cls}" viewBox="0 0 200 12" preserveAspectRatio="none" role="meter" aria-label="${esc(label)}" aria-valuenow="${clamped}" aria-valuemin="0" aria-valuemax="100">
-        <rect x="0" y="0" width="200" height="12" fill="url(#dither-track)" />
-        <rect x="0" y="0" width="${clamped * 2}" height="12" fill="url(#dither-fill)" />
-      </svg>
+      <div class="track" role="meter" aria-label="${esc(label)}" aria-valuenow="${clamped}" aria-valuemin="0" aria-valuemax="100">
+        <div class="fill ${cls}" style="width:${clamped}%"></div>
+      </div>
     </div>`;
 }
 
