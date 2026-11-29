@@ -168,7 +168,8 @@ def normalize_log_times(log: str) -> str:
         prefix = LOG_TIMESTAMP.match(line)
         if prefix:
             try:
-                started = dt.datetime.fromisoformat(prefix[0])
+                raw_prefix = prefix[0][:-1] + "+00:00" if prefix[0].endswith("Z") else prefix[0]
+                started = dt.datetime.fromisoformat(raw_prefix)
                 line = LOG_DEADLINE.sub(lambda match: log_deadline(started, match), line)
             except ValueError:
                 pass
@@ -654,6 +655,8 @@ def update_cutoff(run_dir: Path, new_cutoff_iso: str | None = None, delta_minute
     now = dt.datetime.now()
     if new_cutoff_iso:
         cleaned = new_cutoff_iso.strip().replace("T", " ")
+        if cleaned.endswith("Z"):
+            cleaned = cleaned[:-1] + "+00:00"
         if len(cleaned) == 16:
             cleaned += ":00"
         target = dt.datetime.fromisoformat(cleaned)
@@ -1738,12 +1741,11 @@ function drawBgDither() {
 function renderMeter(label, pct, detail) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   const cls = tierClass(clamped);
-  const shortDetail = detail ? detail.replace(/^resets\s+/i, '').replace(/T(\d{2}:\d{2}):\d{2}Z$/, ' $1Z') : '';
   return `
     <div class="quota-item">
       <div class="quota-line">
         <span class="quota-name">${esc(label)}</span>
-        <span class="quota-val ${cls}">${clamped}%${shortDetail ? ' · ' + esc(shortDetail) : ''}</span>
+        <span class="quota-val ${cls}">${clamped}%${detail ? ' · ' + esc(detail) : ''}</span>
       </div>
       <div class="track" role="meter" aria-label="${esc(label)}" aria-valuenow="${clamped}" aria-valuemin="0" aria-valuemax="100">
         <div class="fill ${cls}" style="width:${clamped}%"></div>
