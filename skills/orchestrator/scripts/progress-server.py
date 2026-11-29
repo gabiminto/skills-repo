@@ -1524,6 +1524,18 @@ let COMPOSER_MODE = 'reply';
 let EDITING_ID = null;
 let DITHER_PHASE = 0;
 
+const BAYER4 = [
+  [0/16,  8/16,  2/16, 10/16],
+  [12/16, 4/16, 14/16,  6/16],
+  [3/16, 11/16,  1/16,  9/16],
+  [15/16, 7/16, 13/16,  5/16],
+];
+function hexToRgb(hex) {
+  const c = (hex || '').trim().replace('#', '');
+  if (c.length < 6) return [128, 128, 128];
+  return [parseInt(c.slice(0,2),16), parseInt(c.slice(2,4),16), parseInt(c.slice(4,6),16)];
+}
+
 function toast(msg) {
   const host = document.getElementById('toastHost');
   const el = document.createElement('div');
@@ -1662,23 +1674,13 @@ function healthFontFamily(state, streak, cutoffExpired) {
   return "'Redaction 20', serif";
 }
 
-// Restrained 4x4 Ordered Bayer-Dithered Activity Horizon
-const BAYER4 = [
-  [0/16,  8/16,  2/16, 10/16],
-  [12/16, 4/16, 14/16,  6/16],
-  [3/16, 11/16,  1/16,  9/16],
-  [15/16, 7/16, 13/16,  5/16],
-];
-function hexToRgb(hex) {
-  const c = hex.trim().replace('#', '');
-  return [parseInt(c.slice(0,2),16), parseInt(c.slice(2,4),16), parseInt(c.slice(4,6),16)];
-}
+// Restrained 4x4 Ordered Bayer-Dithered Background & Activity Horizon
 function drawBgDither() {
   const canvas = document.getElementById('bgDither');
   if (!canvas) return;
-  const cell = 3;
-  const w = Math.max(120, Math.ceil(window.innerWidth / cell));
-  const h = Math.max(90, Math.ceil(window.innerHeight / cell));
+  const cell = 4;
+  const w = Math.max(100, Math.ceil(window.innerWidth / cell));
+  const h = Math.max(80, Math.ceil(window.innerHeight / cell));
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
@@ -1702,14 +1704,14 @@ function drawBgDither() {
       const contour =
         Math.sin(xn * 6.5 + yn * 4.2 - drift) * 0.14 +
         Math.cos(xn * 11.0 - yn * 7.5 + drift * 0.7) * 0.08;
-      const rawTone = edgeX * 0.46 + topFade + bottomCorner + contour * (0.35 + edgeX * 0.65);
-      const tone = Math.max(0, Math.min(0.40, rawTone));
+      const rawTone = edgeX * 0.52 + topFade * 1.15 + bottomCorner + contour * (0.4 + edgeX * 0.65);
+      const tone = Math.max(0, Math.min(0.48, rawTone));
       const t = BAYER4[y & 3][x & 3];
       const idx = (y * w + x) * 4;
       if (tone > t) {
-        data[idx]     = Math.round(paper[0] + (ink[0] - paper[0]) * 0.42);
-        data[idx + 1] = Math.round(paper[1] + (ink[1] - paper[1]) * 0.42);
-        data[idx + 2] = Math.round(paper[2] + (ink[2] - paper[2]) * 0.42);
+        data[idx]     = Math.round(paper[0] + (ink[0] - paper[0]) * 0.58);
+        data[idx + 1] = Math.round(paper[1] + (ink[1] - paper[1]) * 0.58);
+        data[idx + 2] = Math.round(paper[2] + (ink[2] - paper[2]) * 0.58);
       } else {
         data[idx] = paper[0]; data[idx + 1] = paper[1]; data[idx + 2] = paper[2];
       }
