@@ -8,6 +8,7 @@ Concrete component patterns synthesized from the curated UI stack (`shadcn/ui`, 
 | :--- | :--- | :--- |
 | **`frontend-craft`** | Aesthetic direction (minimal two-tone palette, ordered Bayer dithering, bundled SIL OFL typography, tonal surface restraint) | Owns look, palette, dithering, and font rules |
 | **`dithercn`** | Dither engine & restrained placement (organic corner Bayer blobs, CSS mask-composited edge fades) | Bind to `--dither-ink` / `--dither-paper`; keep main content clear, surfaces 100% opaque, and avoid dithered progress bars |
+| **`draw-icons`** | Custom SVG icon set design, `icons.yaml` DNA, lint/render/sheet verification, and inline `currentColor` wiring | Match the product's surface aesthetic and corner/stroke rhythm; never render inline icons with `<img src>` |
 | **`shadcn`** | Real `shadcn/ui` CLI workflow (`info --json`, `docs`, `add --dry-run`), CVA variants, Radix/Base UI composition | Keep `frontend-craft` semantic tokens and tonal surfaces (no harsh borders) |
 | **`ui-design-brain`** | 60+ component ergonomics (8px grid, single primary CTA per section, sticky right-aligned tables, skeleton states, no rainbow badges) | Apply `frontend-craft` fonts & two-tone tokens rather than generic SaaS blue |
 | **`web-design-guidelines`** | Final `file:line` accessibility, contrast, spacing, and interaction audit | Run once after build, fix in one batch |

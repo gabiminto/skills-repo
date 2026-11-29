@@ -1,15 +1,16 @@
 ---
 name: frontend-craft
-description: Design, build, critique, and polish production-grade web interfaces pairing a minimal two-tone dithered editorial aesthetic (subtle organic corner Bayer blobs, gradient-masked button dithering, 100% solid opaque tonal surfaces, clean solid meters, curated open-source display + pixel/mono typography, subtle grain) with modern UI component systems (dithercn, shadcn/ui, ui-design-brain, web-design-guidelines, Tailwind CSS, Radix UI, Tabler Icons, Sonner, Vaul, cmdk, Recharts/Tremor, Magic UI, Mantine, daisyUI, Storybook). Use whenever the user asks to build, redesign, style, audit, or polish a website, landing page, web app, dashboard, UI component, or design system.
+description: Design, build, critique, and polish production-grade web interfaces pairing a minimal two-tone dithered editorial aesthetic (subtle organic corner Bayer blobs, gradient-masked button dithering, 100% solid opaque tonal surfaces, clean solid meters, curated open-source display + pixel/mono typography, subtle grain) with modern UI component systems (dithercn, draw-icons, shadcn/ui, ui-design-brain, web-design-guidelines, Tailwind CSS, Radix UI, Tabler Icons, Sonner, Vaul, cmdk, Recharts/Tremor, Magic UI, Mantine, daisyUI, Storybook). Use whenever the user asks to build, redesign, style, audit, or polish a website, landing page, web app, dashboard, UI component, or design system.
 ---
 
 # Frontend Craft
 
-Build distinctive, calm, production-grade web interfaces that fuse a **minimal two-tone dithered editorial aesthetic** with **modern, un-cluttered UI component craft** — coordinating companion skills `dithercn`, `shadcn`, `ui-design-brain`, and `web-design-guidelines` without falling into boxy bordered rectangles, translucent glassmorphism, or generic AI templates.
+Build distinctive, calm, production-grade web interfaces that fuse a **minimal two-tone dithered editorial aesthetic** with **modern, un-cluttered UI component craft** — coordinating companion skills `dithercn`, `draw-icons`, `shadcn`, `ui-design-brain`, and `web-design-guidelines` without falling into boxy bordered rectangles, translucent glassmorphism, or generic AI templates.
 
 ## Companion Skills (Use Together)
 
 - **`dithercn`** (`opencoredev/dithercn`): Dither engine and technique guide (`--dither-ink`, `--dither-paper`, `--dither-cell`) for subtle organic corner Bayer fields, CSS mask-composited directional button/edge dithers, and theme-synced light/dark dithering.
+- **`draw-icons`** (`ronykax/skills`): Design, lint, render, and build custom SVG icon sets (`icons.yaml` DNA, shared parts, pixel/duotone/outline/filled styles, visual consistency sheets) whenever a product needs custom icons or a cohesive bespoke icon set instead of stock icons.
 - **`shadcn`** (`shadcn-ui/ui`): Use for React/Next.js/Vite projects with `components.json` — inspect via `npx shadcn@latest info --json`, compose real primitives (`FieldGroup`/`Field`, `ToggleGroup`, `Tabs`, `Sheet`/`Drawer`, `Dialog`, `Alert`, `Empty`, `Skeleton`, `Separator`, `Command`, `Chart`), use `gap-*` and `size-*`, and never hand-roll styled `div`s when a component exists.
 - **`ui-design-brain`** (`carmahhawwari/ui-design-brain`): Use for component ergonomics across 60+ UI patterns (8px spacing grid, verb-first buttons with one primary CTA per section, sticky table headers with right-aligned numbers, skeleton loaders over spinners, no rainbow badges, shadow OR subtle tonal surface — never heavy borders everywhere).
 - **`web-design-guidelines`** (`vercel-labs/agent-skills`): Use as the final `file:line` review pass to audit spacing, contrast, focus management, motion, and accessibility.
@@ -67,7 +68,7 @@ Use one clean default stack rather than mixing competing libraries (see `referen
 - **Core UI primitives:** **shadcn/ui** on top of **Radix UI Primitives** (or Base UI per `components.json`) for accessible dialogs, sheets, popovers, menus, tabs, and forms. Escape hatch: **Mantine** for data-heavy enterprise apps with complex multi-step forms, date pickers, and dense tables.
 - **Interaction micro-primitives:** **Sonner** for stacked toasts, **Vaul** for mobile bottom-sheet drawers (`320–480px` side sheets on desktop), and **cmdk** for `Cmd+K` command palettes in `Operate` surfaces.
 - **Charts and dashboards:** **Recharts** (or shadcn `Chart`) for custom SVG charts and **Tremor** for Tailwind-styled KPI blocks, sparklines, and analytics views.
-- **Icons:** **Tabler Icons** (`@tabler/icons-react`) with consistent stroke weight (`stroke={1.5}` or `1.75`) and `data-icon` spacing inside buttons.
+- **Icons:** Use **`draw-icons`** when the product benefits from a bespoke, DNA-matched custom SVG icon set (outline, duotone, filled, or pixel) wired inline with `currentColor`; use **Tabler Icons** (`@tabler/icons-react`, `stroke={1.5}` or `1.75`, `data-icon` spacing) for fast standard UI icons.
 - **Motion accents:** **Magic UI** sparingly (at most 1–2 focal accents on `Persuade` or `Experience` surfaces). Skip beams/marquees on `Operate` or `Read` screens.
 - **Component workshop:** **Storybook** to verify `default`, `loading`, `empty`, `error`, `disabled`, dark/light, and `390px` mobile states in isolation.
 
