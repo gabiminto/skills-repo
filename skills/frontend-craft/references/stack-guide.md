@@ -33,9 +33,9 @@ Use this reference when deciding which library fits a specific UI job or when ru
 
 | Role | Fonts | Package / Source | Styling & Guardrails |
 | :--- | :--- | :--- | :--- |
-| Display / Hero | **Redaction (0, 10, 20, 35, 50, 70, 100)** | Bundled in `fonts/redaction/`, npm `@fontsource/redaction-{10..100}` | All 7 grades bundled; prefer the more degraded grades (`35`, `50`, `70`, `100`) |
-| Display / Hero | **Funnel Display** | Homebrew `font-funnel-display`, Google Fonts `Funnel Display` | Tighten tracking: `letter-spacing: -0.08em` to `-0.06em` |
-| Display / Hero | **Bagnard** | npm `@fontsource/bagnard` (`sebsan/Bagnard`) | Sculptural carved display serif |
+| General Headers & Heroes | **Funnel Display** | Bundled in `fonts/funnel-display/` | Default primary display face; tighten tracking to `-0.07em` (`-0.08em` to `-0.06em`) |
+| Dynamic Editorial Display | **Redaction (0, 10, 20, 35, 50, 70, 100)** | Bundled in `fonts/redaction/` | Favor `Redaction 50` and degraded grades; must dynamically shift at least one step clearer and one step more degraded in response to a semantically matching rise/fall in content state (never via a dedicated font-grade control) |
+| Display Serif Alternative | **Bagnard** | Bundled in `fonts/bagnard/` (`sebsan/Bagnard`) | Sculptural carved display serif |
 | Pixel / Technical Mono | **Departure Mono**, **Geist Pixel**, **Geist Mono** | Homebrew `font-departure-mono`, `font-geist-pixel`, `font-geist-mono`; npm `geist` | Telemetry, callouts, schematics, tables, specs |
 | Background Texture Only | **Borges** | Bundled in `fonts/borges/` (`collletttivo/borges`) | Lock `letter-spacing: -0.08em` so glyphs connect; never readable copy |
 | Sparing Accent Only | **Ribes** | Bundled in `fonts/ribes/` (SIL OFL) | Sparing display accents/tags only; never default body text |

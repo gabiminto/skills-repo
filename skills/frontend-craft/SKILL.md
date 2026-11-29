@@ -32,17 +32,17 @@ Unless the user asks for a different brand look, design around this signature di
 3. **One dithered, halftone, or bitmap centerpiece:** Anchor hero sections around a single organic, architectural, or sculptural subject rendered with ordered Bayer dithering, halftone dot matrices, or stippled canvas/photography rather than stock illustrations or generic 3-card grids.
 4. **Curated open-source typography system (strict role separation):** Use the curated SIL OFL font stack bundled in `fonts/` (auto-installed on macOS and Linux by `./install.sh` via `scripts/sync-fonts.py`) rather than generic display defaults like Instrument Serif or JetBrains Mono:
    - **Primary display & hero faces:**
-     - **Redaction** (all 7 grades bundled in `fonts/redaction/`: `Redaction`, `10`, `20`, `35`, `50`, `70`, `100` — `@fontsource/redaction` through `@fontsource/redaction-100`): strongly prefer the **more degraded levels** (`35`, `50`, `70`, `100`) for degraded-bitmap editorial headlines and sculptural contrast.
-     - **Funnel Display** (`Funnel Display` via Google Fonts / `font-funnel-display`): geometric display headings with tight negative tracking (`letter-spacing: -0.08em` to `-0.06em`).
-     - **Bagnard** (`@fontsource/bagnard` / `sebsan/Bagnard`): raw carved display serif alternative.
+     - **Funnel Display** (`Funnel Display` bundled in `fonts/funnel-display/`): **default primary face for general headers and heroes**, set with tight negative tracking (`letter-spacing: -0.07em`, acceptable range `-0.08em` to `-0.06em`).
+     - **Redaction** (all 7 grades bundled in `fonts/redaction/`: `0`, `10`, `20`, `35`, `50`, `70`, `100`): secondary editorial/display face, favoring `Redaction 50` and the more degraded grades. **Diegetic Grade-Shift Constraint:** Whenever Redaction is used, its degradation grade must be dynamically coupled to the content so it can shift by at least one grade step in **both directions** (clearer and more degraded) in response to a meaningful rise or fall in underlying state, integrity, fidelity, or progress. Never expose a direct control whose sole purpose is toggling or scrubbing the font grade; the shift must emerge naturally from a content-relevant change so the visual degradation or sharpening carries semantic meaning.
+     - **Bagnard** (`fonts/bagnard/`, `@fontsource/bagnard`): raw carved display serif alternative.
    - **Technical, pixel, and schematic monospace:**
-     - **Departure Mono** (`font-departure-mono`): lo-fi pixel monospace at `11px` increments for callouts, badges, and telemetry.
-     - **Geist Pixel** (`font-geist-pixel` / `geist`): pixel-grid accents, status pills, and schematic markers.
-     - **Geist Mono** (`font-geist-mono` / `@fontsource-variable/geist-mono`): crisp technical monospace for specs, tables, and code.
+     - **Departure Mono** (`fonts/departure-mono/`): lo-fi pixel monospace at `11px` increments for callouts, badges, and telemetry.
+     - **Geist Pixel** (`fonts/geist-pixel/`): pixel-grid accents, status pills, and schematic markers.
+     - **Geist Mono** (`fonts/geist-mono/`): crisp technical monospace for specs, tables, and code.
    - **Sparing / non-readable accent faces (strict constraints):**
-     - **Borges** (`letter-spacing: -0.08em` locked so glyphs stay connected): **background or decorative texture details only** — never for readable copy.
-     - **Ribes** (SIL OFL): use **sparingly** (short expressive accents/tags) — **never** as default readable body text.
-   - **Normal body copy & subtext:** **Inter** (`font-inter`) or **Poppins** (`font-poppins`), or **Buenard** (`font-buenard`, SIL OFL) when a readable serif body face is required.
+     - **Borges** (`fonts/borges/`, `letter-spacing: -0.08em` locked so glyphs stay connected): **background or decorative texture details only** — never for readable copy.
+     - **Ribes** (`fonts/ribes/`, SIL OFL): use **sparingly** (short expressive accents/tags) — **never** as default readable body text.
+   - **Normal body copy & subtext:** **Inter** (`fonts/inter/`) or **Poppins** (`fonts/poppins/`), or **Buenard** (`fonts/buenard/`, SIL OFL) when a readable serif body face is required.
 5. **1px technical schematic overlays:** Use crisp `1px` orthogonal elbow callout leaders pointing from the centerpiece to real data points, quiet registration marks (`[x]`, dot matrices, compass/heading dials), and thin pill badges (`LIVE GRID`, `[ k-of-n ]`). Let content breathe directly on the matte ground with hairline dividers instead of boxing everything into rounded SaaS cards.
 
 ## Step 3: Write a Short Design Plan Before Coding
