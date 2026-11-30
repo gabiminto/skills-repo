@@ -1,58 +1,60 @@
 # Visual Craft, Two-Tone Dithered Mac Studio Theme & Motion
 
-Make every native macOS app feel like it came from the same design studio as `frontend-craft` — pairing **untouched native Mac outer chrome** (real Tahoe Liquid Glass sidebar & unified titlebar, native traffic lights, SF Pro controls) with your signature **Two-Tone Dithered Mac Studio** inner aesthetic (100% solid opaque Ash/Paper tonal steps with zero border clutter, Bone/Ink edge-dithered primary buttons that never clash with macOS's system accent, subtle bottom-corner Bayer blobs, clean solid meters, and spring physics).
+Make every native macOS app feel like it came from the same design studio as `frontend-craft` — pairing **macOS 27 Golden Gate edge-to-edge architecture** (Linear / Screen Studio style: full-bleed center workspace sheet, ONE unified native `.inspector`, edge-to-edge sidebar, uniform toolbar) with your signature **Two-Tone Dithered Mac Studio** aesthetic (100% solid opaque Ash/Paper tonal planes, Bone/Ink edge-dithered primary buttons, your bundled SIL OFL font stack, corner-anchored Bayer dithertones, clean solid meters, and SwiftUI 6 spring physics).
 
-## 1. Chrome vs. Content Boundary (Never Fight macOS Chrome)
+## 1. Layout Architecture (macOS 27 Golden Gate — Zero Web Card Stacks)
 
-- **Untouched Native Sidebar & Toolbar:** Let `NavigationSplitView` + `.listStyle(.sidebar)` + `.windowToolbarStyle(.unified)` render real macOS vibrancy / Tahoe Liquid Glass. **Never** paint a custom solid slab background over the sidebar, **never** draw a harsh manual `1px` divider beside it, and keep unselected sidebar icons muted secondary (`.foregroundStyle(.secondary)` — never bright accent-colored icons on every unselected row).
-- **Zero Duplicated Titles:** Never repeat the view title in the sidebar, the toolbar, *and* a giant hero heading on the canvas. If a view has a Funnel Display canvas header, hide or quiet the toolbar title (`.navigationTitle("")` or compact subtitle); otherwise let the native toolbar carry the title cleanly.
-- **No Fake Web Footer Bars:** Put primary window actions (`Run`, `Export`, `Save`) in the native `.toolbar` (`ToolbarItem(placement: .primaryAction)`) or cleanly inline inside the canvas — never build a dark web-style sticky footer strip that cuts across the bottom-corner Bayer blobs.
-- **100% Solid Opaque Inner Surfaces:** Keep the main detail canvas and elevated sections **100% solid and opaque** — never stack glass-on-glass and never let background Bayer dots bleed through readable content. Always provide solid fallbacks on macOS 14–15 and when `@Environment(\.accessibilityReduceTransparency)` is true.
+- **Never stack centered SaaS cards:** Do NOT stack 3–4 floating rounded rectangles down a centered `maxWidth` `ScrollView`. That reads as a vibe-coded web dashboard, not a Mac app.
+- **Full-Bleed Center Sheet + ONE Single Unified Native `.inspector`:**
+  - **Left:** Native macOS 27 edge-to-edge `NavigationSplitView` sidebar (`.listStyle(.sidebar)`), uniform toolbar (`.windowToolbarStyle(.unified)`), and muted secondary icons on unselected rows.
+  - **Center stage:** One uninterrupted, full-bleed Paper (`#FAF7F0`) or Ash (`#101214`) sheet separated into logical sections by **crisp `1px` horizontal hairlines** (`ink.opacity(0.09)`), with primary actions pinned cleanly in the top-right header or native `.toolbar`.
+  - **Right (ONE Inspector max):** Put configuration, toggles, database/settings controls, and selected-item metadata inside SwiftUI's single native `.inspector(isPresented:)` on the recessed tonal ground (`#F2EDE4` / `#16191D`). **Never render a custom right-hand panel beside a native `.inspector`** (avoiding 4-column sidebar pileups).
+- **Zero Duplicated Titles & Zero Web Clichés:** Never repeat a view title in sidebar + toolbar + canvas hero. Never use dashed-border web dropzones (use a full-stage drop target that subtly highlights on drag hover), `1px` borders around every card, uppercase tracked web eyebrows, or fake dark web footer bars slicing across bottom-corner Bayer blobs.
+- **Restrained Liquid Glass & Solid Fallbacks:** Let macOS 26/27 Liquid Glass live on native outer chrome/toolbars/popovers while keeping center sheets and inspector planes 100% solid opaque, with full fallbacks for macOS 14–15 and `@Environment(\.accessibilityReduceTransparency)`.
 
 ## 2. Signature Two-Tone Matte Palettes & Unified Accent Rule
 
-Define 4–6 semantic `Color` tokens (Light + Dark) with verified contrast (`>= 4.5:1` body, `>= 3:1` large/bold text & controls):
-- **Ash (Dark default):** Ground `#101214`, Elevated Surface `#171A1E`, Inset Surface `#20242A`, Ink `#ECE7DC`, Muted Ink `#9A9892`.
-- **Paper (Light default):** Ground `#F2EDE4`, Elevated Surface `#FAF7F0`, Inset Surface `#EBE5D9`, Ink `#16181A`, Muted Ink `#646669`.
-- **Bone/Ink Primary Buttons (Zero Accent Clashes):** Primary CTA buttons use **Bone (`#ECE7DC`) with dark ink text (`#101214`)** in Dark Mode and **Ink (`#16181A`) with paper text (`#FAF7F0`)** in Light Mode — never a bright hardcoded orange/purple button that fights the user's green/blue macOS sidebar pill and checkboxes.
-- **One Unified Accent:** Let macOS's `Color.accentColor` (or a single root `.tint(...)` applied consistently across the entire window) handle active selection pills and native toggles. Never mix two or three competing accent hues in the same window.
+Define semantic `Color` tokens (Light + Dark) with verified contrast (`>= 4.5:1` body, `>= 3:1` large/bold text & controls):
+- **Paper (Light default):** Center Sheet `#FAF7F0`, Inspector/Recessed Ground `#F2EDE4`, Elevated Fill `#FDFBF7`, Inset Well `#E8E2D5`, Ink `#16181A`, Muted Ink `#646669`.
+- **Ash (Dark default):** Center Sheet `#101214`, Inspector/Recessed Ground `#16191D`, Elevated Fill `#1C2026`, Inset Well `#232830`, Ink `#ECE7DC`, Muted Ink `#9A9892`.
+- **Bone/Ink Primary Buttons (Zero Accent Clashes):** Primary CTA buttons use **Bone (`#ECE7DC`) with Ash ink (`#101214`)** in Dark Mode and **Ink (`#16181A`) with Paper (`#FAF7F0`)** in Light Mode — never a bright hardcoded orange/purple button fighting macOS's system accent.
+- **One Unified Accent:** Let macOS's `Color.accentColor` (or a single root `.tint(...)`) handle active selection and native toggles. When elevated card surfaces are genuinely needed (e.g., modal/overview tiles), ground them with a hue-matched warm umber contact shadow (`#30261A`, `y: 1`, `radius: 2`) + close ambient settle + `1pt` top specular rim rather than pure black shadows.
 
-## 3. Pure Tonal Surfaces — Zero Web Clichés on Mac
+## 3. Bundled Typography System (Same Rules as `frontend-craft`)
 
-- **Tonal steps over `1px` borders:** Separate sections with generous `8pt` grid spacing and solid tonal steps (`Ground` → `Elevated Surface` → `Inset Surface`) with soft radii (`12–14pt`). **Never wrap every card in a `1px` stroke border.** Use whisper-quiet dividers (`opacity 0.08`) only between repeated list/table rows.
-- **No dashed-border web dropzones:** Build file dropzones as a clean solid elevated tonal surface (`#171A1E` / `#FAF7F0`) with calm centered SF Symbol + concise copy + Bone/Ink CTA button, lighting up softly on `.onDrop(isTargeted:)` (subtle tonal lift + accent hairline only while dragging over) — never a `StrokeStyle(dash:)` web rectangle.
-- **Sentence-case section headings:** Use calm, native Sentence-case headings (`Canonical database`, `Matching tiers`) in SF Pro medium/semibold — **never** uppercase tracked-out monospace web eyebrows (`LISTENBRAINZ / MUSICBRAINZ CANONICAL DB`).
+Use your curated SIL OFL font stack bundled in `fonts/` (auto-installed into `~/Library/Fonts` by `./install.sh`; embed used fonts in `Contents/Resources/Fonts` + `ATSApplicationFontsPath` when shipping) instead of falling back to default system fonts:
+- **Primary Display & Section Titles:** **Funnel Display** (`-0.07 * fontSize` tracking on main view titles, `-0.04` to `-0.06` on section titles).
+- **Body Copy, Labels, Subtitles, & Controls:** **Inter** (`Regular`, `Medium`, `SemiBold`) — or **Buenard** when a readable serif body face is required. Keep standard macOS menu bar items native.
+- **Numbers, Paths, Shortcuts, & Telemetry:** **Geist Mono** with `.monospacedDigit()` (`tabular-nums`) for live metrics, file paths, durations, and code; **Departure Mono** at crisp `11pt` increments for quiet status tags; **Geist Pixel** for micro-accents.
+- **Redaction (strictly opt-in & diegetic):** Grades `0–50` only, exclusively when its degradation grade shifts dynamically in *both* directions in response to real underlying state — never as a static decorative badge (`STANDBY`).
 
-## 4. Tight Typography Discipline (No 4-Font Soup)
+## 4. Native Ordered-Bayer Dithering (Corner-Anchored `Canvas` / Metal)
 
-Your repo's `./install.sh` installs the curated SIL OFL font stack into `~/Library/Fonts` (bundle used fonts in `Contents/Resources/Fonts` + `ATSApplicationFontsPath` when shipping):
-- **SF Pro (default workhorse):** All menus, toolbar items, controls, checkboxes, form labels, and Sentence-case section headings stay **SF Pro** so the app feels unmistakably Mac.
-- **Funnel Display (main view title only):** Tight negative tracking (`-0.07 * fontSize`, range `-0.08` to `-0.06`) for the primary screen title or empty-state hero.
-- **Geist Mono (`.monospacedDigit()`):** Quiet technical monospace for file paths, live counters, timestamps, keyboard shortcuts, and telemetry.
-- **Redaction (strictly opt-in & diegetic):** Never drop `Redaction` onto a utility status badge (`STANDBY`) just for decoration. Use `Redaction` (grades `0–50` only) **exclusively** when its degradation grade dynamically shifts in both directions in response to real underlying state (integrity, sync health, focus, progress).
-
-## 5. Native Ordered-Bayer Dithering (SwiftUI `Canvas` / Metal)
-
-Build dithering natively via SwiftUI `Canvas` or a Metal `.colorEffect` (`ShaderLibrary`) — never `WKWebView`:
-- **Ambient Corner Bayer Blobs (outer canvas corners only):**
-  - Compact, gently drifting 3-lobe Gaussian metaball blobs tucked into the bottom outer corners of the detail canvas, strictly behind 100% solid opaque content surfaces with no footer bar slicing across them.
-  - `2pt` cells, low-contrast ink blend (`~0.14–0.15`), non-zero 4×4 Bayer threshold offset (`+ 0.03125` so `BAYER4[0][0] == 0` never lights up a rectangle), and field cutoff floor (`max(0, field - 0.18)`) inside a generous frame so the blob decays to literal `0` with zero square/circular clipping.
-  - Throttle drift via `TimelineView(.periodic(from: .now, by: 1.0 / 15.0))` and freeze completely on `@Environment(\.accessibilityReduceMotion)`.
+Build dithering natively via SwiftUI `Canvas` or GPU Metal `.colorEffect` (`ShaderLibrary` / Inferno-style `.metal` files) — never `WKWebView`:
+- **Ambient Corner Bayer Blobs (anchored directly ON the literal corner vertex):**
+  - Place the primary Gaussian lobe **directly on the outer corner vertex `(0.99w, 0.99h)`** (tiny gentle drift `±0.02`) with two secondary lobes feathering along the bottom edge `(0.72w, 0.99h)` and side edge `(0.99w, 0.70h)` — **never pulled inward to `(0.78w, 0.80h)`**, which leaves an awkward pale gap in the corner.
+  - `2pt` cells, low-contrast ink blend (`~0.14–0.15`), non-zero 4×4 Bayer threshold offset (`+ 0.03125`), and field cutoff floor (`max(0, field - 0.18)`) so the blob decays to literal `0` with zero square/circular clipping.
+  - Throttle drift at 15fps (`TimelineView`) and freeze completely under `@Environment(\.accessibilityReduceMotion)`.
 - **Primary CTA Button (`DitheredPrimaryButtonStyle`):**
-  - Compact Mac height (`26–30pt`), solid **Bone/Ink** fill, razor-sharp label (`opacity(1)` always), native focus ring, and subtle bottom-edge halftone dot fade (lower ~35% edge in ground color) that brightens cleanly on hover without coating the text.
+  - Compact Mac height (`28pt`), solid **Bone/Ink** fill, razor-sharp **Inter SemiBold** label (`opacity(1)`), native focus ring, and subtle bottom-edge 35% Bayer halftone fade in ground color that brightens cleanly on hover.
 - **Meters, Progress Bars, & Gauges (NO bar dithers):**
-  - Crisp `6pt` rounded solid semantic bars, `.monospacedDigit()` readouts, monochrome template brand marks, longer-window ceiling above shorter windows, and muted dependent bars when the parent ceiling hits `0%`.
+  - Crisp `6pt` rounded solid semantic bars, `.monospacedDigit()` readouts, longer-window ceiling above shorter windows, and muted dependent bars when the parent ceiling hits `0%`.
 
-## 6. Iconography & Spring-Physics Motion
+## 5. Iconography & SwiftUI 6 Motion
 
-- **SF Symbols first, `draw-icons` for custom brand glyphs:** Use **SF Symbols** matched to adjacent text weight/scale for standard Mac chrome (monochrome/secondary on unselected sidebar items). Use **`draw-icons`** for custom product glyphs and layered macOS app icons. Never use emoji as UI icons.
-- **Springs over rigid easing:** Use `.spring(duration: 0.25, bounce: 0.15)` or `.snappy` / `.smooth` (`<= 250ms` taps, `250–400ms` reveals, `.contentTransition(.numericText())`, `.symbolEffect`). Swap spatial springs for subtle opacity crossfades under `accessibilityReduceMotion`.
+- **SF Symbols + `draw-icons`:** Use **SF Symbols** (muted `.secondary` on unselected sidebar rows) for standard Mac chrome, and **`draw-icons`** for custom product glyphs and layered macOS app icons. Never use emoji as UI icons.
+- **Native SwiftUI 6 Motion First:**
+  - `.contentTransition(.numericText())` + `.snappy(duration: 0.30)` on live counters, progress bytes, and percentages so toggling options in the inspector visibly rolls numbers on the center sheet.
+  - `.symbolEffect(.bounce)` on drag-over / completion and `.symbolEffect(.pulse)` on active runs.
+  - `KeyframeAnimator` for tactile error micro-shakes (`-6 → 6 → -3 → 3 → 0`) and `.spring(duration: 0.22, bounce: 0.15)` on press/reveal transitions.
+  - Optional SPM escape hatches: **[EmergeTools/Pow](https://github.com/EmergeTools/Pow)** for playful Change Effects / transitions, **[twostraws/Inferno](https://github.com/twostraws/Inferno)**-style Metal shaders for 120Hz GPU dithering/grain, and **Rive/Lottie** only for custom illustrated assets.
+  - Always respect `@Environment(\.accessibilityReduceMotion)` (swap spatial motion for clean opacity crossfades or instant updates).
 
-## 7. Anti-Slop & Five-Dimension Craft Gate (`>= 7/10` Each)
+## 6. Anti-Slop & Five-Dimension Craft Gate (`>= 7/10` Each)
 
-Reject competing accent colors, `1px` borders around every card, dashed web dropzones, uppercase monospace eyebrows, fake web footer bars, duplicated titles, purple-blue gradients, rainbow badges, and emoji icons. Before finishing any screen, **remove one unnecessary accessory** and verify all 5 dimensions hit `>= 7/10`:
-1. **Studio Cohesion:** Ash/Paper solid tonal surfaces, Bone/Ink edge-dithered primary buttons, and clean bottom-corner Bayer blobs match `frontend-craft` without fighting macOS.
-2. **Native Chrome Harmony:** Sidebar vibrancy/Liquid Glass, unified toolbar, and single unified accent feel 100% Mac.
-3. **Visual Hierarchy:** Primary content leads; calm Sentence-case headings and generous spacing replace borders and eyebrows.
-4. **Detail Execution:** Alignment, optical margins, icon weights, contrast ratios, and hover/focus rings are exact.
-5. **Native Mac Behaviour:** Menus, shortcuts, whole-window drag-and-drop, resizing, and accessibility work seamlessly.
+Reject floating SaaS card stacks, duplicate right sidebars, competing accent colors, dashed web dropzones, uppercase monospace eyebrows, fake web footer bars, duplicated titles, purple-blue gradients, and emoji icons. Before finishing any screen, **remove one unnecessary accessory** and verify all 5 dimensions hit `>= 7/10`:
+1. **Studio Cohesion:** Paper/Ash full-bleed sheet, Bone/Ink edge-dithered primary buttons, bundled Funnel Display / Inter / Geist Mono typography, and corner-anchored Bayer blobs match `frontend-craft`.
+2. **macOS 27 Chrome Harmony:** Edge-to-edge sidebar, single unified `.inspector`, uniform toolbar, and one unified accent feel 100% Mac.
+3. **Visual Hierarchy:** Content owns the center sheet; options live cleanly in the right inspector.
+4. **Detail Execution:** Alignment, optical margins, corner-flush dithering, contrast ratios, and hover/focus states are exact.
+5. **Motion & Behaviour:** Rolling numeric telemetry, tactile symbol feedback, menus, shortcuts, whole-window drag-and-drop, and accessibility work seamlessly.
