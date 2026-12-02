@@ -267,9 +267,16 @@ def render_model_inbox_markdown(items: list[dict], local_url: str | None = None)
     lines = [
         "# Pending User Requests",
         "",
-        "Handle these user requests immediately in this wave before other backlog work.",
+        "Handle these user requests immediately before other backlog work.",
         "",
     ]
+    if local_url:
+        lines.append(
+            f"**First, acknowledge reading immediately:** "
+            f"`curl -sS -X POST {local_url}/api/requests/mark-read "
+            f"-H 'Content-Type: application/json' -d '{{\"viewer\":\"<your-agent-or-model>\"}}'`"
+        )
+        lines.append("")
     for it in active:
         mode = it.get("response_mode") or "reply"
         mode_note = (
@@ -281,15 +288,19 @@ def render_model_inbox_markdown(items: list[dict], local_url: str | None = None)
         lines.append(f"- **Mode:** `{mode}` — {mode_note}")
         lines.append(f"- **Instruction:** {it.get('text', '').strip()}")
         if local_url:
+            lines.append(
+                f"- **Mark read command (run before working):** `curl -sS -X POST {local_url}/api/requests/{it['id']}/read "
+                f"-H 'Content-Type: application/json' -d '{{\"viewer\":\"<your-agent-or-model>\"}}'`"
+            )
             if mode == "reply":
                 lines.append(
                     f"- **Resolve command:** `curl -sS -X POST {local_url}/api/requests/{it['id']}/resolve "
-                    f"-H 'Content-Type: application/json' -d '{{\"response\":\"<your concise reply>\",\"responder\":\"<provider>\"}}'`"
+                    f"-H 'Content-Type: application/json' -d '{{\"response\":\"<your concise reply>\",\"responder\":\"<your-agent-or-model>\"}}'`"
                 )
             else:
                 lines.append(
                     f"- **Resolve command:** `curl -sS -X POST {local_url}/api/requests/{it['id']}/resolve "
-                    f"-H 'Content-Type: application/json' -d '{{\"responder\":\"<provider>\"}}'`"
+                    f"-H 'Content-Type: application/json' -d '{{\"responder\":\"<your-agent-or-model>\"}}'`"
                 )
         lines.append("")
     return "\n".join(lines)
@@ -386,23 +397,32 @@ def delete_delayed_request(run_dir: Path, req_id: str) -> dict:
         return removed
 
 
-def mark_requests_viewed(run_dir: Path, viewer: str) -> list[dict]:
-    """Record one-way read receipts for pending requests when an orchestrator wakes up."""
+def mark_requests_viewed(
+    run_dir: Path,
+    viewer: str,
+    req_ids: list[str] | None = None,
+) -> int:
+    """Record one-way read receipts for pending requests (all or specific IDs)."""
     now = utc_now_iso()
+    clean_viewer = (viewer or "orchestrator").strip()[:120] or "orchestrator"
+    target_ids = set(req_ids) if req_ids else None
+    marked = 0
     with REQUESTS_LOCK:
         data = read_json_safe(_requests_path(run_dir))
         items = list(data.get("requests") or [])
-        changed = False
         for it in items:
+            if target_ids is not None and it.get("id") not in target_ids:
+                continue
             if it.get("status") == "pending" and it.get("viewed_at") is None:
                 it["status"] = "viewed"
                 it["viewed_at"] = now
-                it["viewed_by"] = viewer
-                changed = True
-        if changed:
+                it["viewed_by"] = clean_viewer
+                it["updated_at"] = now
+                marked += 1
+        if marked:
             _save_delayed_requests_unlocked(run_dir, items)
         _sync_model_inbox_file_unlocked(run_dir, items)
-        return [dict(it) for it in items if it.get("status") != "completed"]
+    return marked
 
 
 def resolve_delayed_request(
@@ -2317,13 +2337,21 @@ def make_handler(run_dir: Path):
             self._send(code, json.dumps(obj).encode("utf-8"), "application/json")
 
         def do_GET(self):
-            path = urlparse(self.path).path
+            parsed = urlparse(self.path)
+            path = parsed.path
             if path in ("/", "/index.html"):
                 cli_log("http", f"Dashboard opened by {self.address_string()}")
                 self._send(200, DASHBOARD_HTML.encode("utf-8"), "text/html; charset=utf-8")
             elif path == "/api/state":
                 self._send_json(200, build_state_payload(run_dir))
             elif path == "/api/requests":
+                from urllib.parse import parse_qs
+                viewer_vals = parse_qs(parsed.query).get("viewer")
+                if viewer_vals and viewer_vals[0].strip():
+                    viewer = viewer_vals[0].strip()
+                    marked = mark_requests_viewed(run_dir, viewer)
+                    if marked:
+                        cli_log("inbox", f"Marked {marked} request(s) read by {viewer}")
                 self._send_json(200, {"requests": load_delayed_requests(run_dir)})
             elif path.startswith("/fonts/"):
                 rel = unquote(path[len("/fonts/"):]).lstrip("/")
@@ -2381,6 +2409,21 @@ def make_handler(run_dir: Path):
                     self._send_json(201, item)
                 except ValueError as exc:
                     self._send_json(400, {"error": str(exc)})
+            elif path == "/api/requests/mark-read":
+                viewer = str(body.get("viewer") or body.get("responder") or "orchestrator")
+                raw_ids = body.get("ids")
+                req_ids = [str(x) for x in raw_ids] if isinstance(raw_ids, list) else None
+                marked = mark_requests_viewed(run_dir, viewer, req_ids=req_ids)
+                if marked:
+                    cli_log("inbox", f"Marked {marked} request(s) read by {viewer}")
+                self._send_json(200, {"ok": True, "marked": marked})
+            elif re.fullmatch(r"/api/requests/[^/]+/(read|view)", path):
+                req_id = unquote(path.split("/")[3])
+                viewer = str(body.get("viewer") or body.get("responder") or "orchestrator")
+                marked = mark_requests_viewed(run_dir, viewer, req_ids=[req_id])
+                if marked:
+                    cli_log("inbox", f"Marked {req_id} read by {viewer}")
+                self._send_json(200, {"ok": True, "marked": marked})
             elif re.fullmatch(r"/api/requests/[^/]+/resolve", path):
                 req_id = unquote(path.split("/")[3])
                 try:

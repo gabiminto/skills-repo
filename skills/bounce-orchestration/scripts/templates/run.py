@@ -88,9 +88,9 @@ def rex_enabled() -> tuple[bool, str | None]:
     rex_bin = find_rex()
     if not rex_bin:
         return False, None
-    if USE_REX == "true" or os.environ.get("REX_SESSION"):
+    if USE_REX == "true" or os.environ.get("REX_SESSION") or os.environ.get("REX_BLOCK"):
         return True, rex_bin
-    for probe in ([rex_bin, "list"], [rex_bin, "session", "list"]):
+    for probe in ([rex_bin, "ls"], [rex_bin, "block", "ls"]):
         try:
             res = subprocess.run(probe, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
             if res.returncode == 0:
@@ -364,6 +364,13 @@ def consume_delayed_requests(viewer: str) -> bool:
         "Read and employ these user requests immediately before other backlog work.",
         "",
     ]
+    if local_url:
+        lines.append(
+            f"**First, acknowledge reading immediately:** "
+            f"`curl -sS -X POST {local_url}/api/requests/mark-read "
+            f"-H 'Content-Type: application/json' -d '{json.dumps({'viewer': viewer})}'`"
+        )
+        lines.append("")
     for it in active:
         mode = it.get("response_mode") or "reply"
         mode_note = (
@@ -375,6 +382,10 @@ def consume_delayed_requests(viewer: str) -> bool:
         lines.append(f"- **Mode:** `{mode}` — {mode_note}")
         lines.append(f"- **Instruction:** {str(it.get('text', '')).strip()}")
         if local_url:
+            lines.append(
+                f"- **Mark read command (run before working):** `curl -sS -X POST {local_url}/api/requests/{it['id']}/read "
+                f"-H 'Content-Type: application/json' -d '{json.dumps({'viewer': viewer})}'`"
+            )
             payload = (
                 json.dumps({"response": "<concise reply>", "responder": viewer})
                 if mode == "reply"

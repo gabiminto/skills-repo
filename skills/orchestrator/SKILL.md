@@ -81,6 +81,7 @@ Apply these concurrency rules before every wave:
 - **Cap parallel waves at 2-3 truly disjoint modules** (for example, backend API + frontend UI + tests).
 - **Serialize shared glue files** (routers, DI/config, shared types, schemas, `package.json`). Land shared contracts first, or run overlapping tasks sequentially.
 - **Enforce append-only** whenever parallel agents must add entries to a shared file (`message-board.md`, route lists, registries): never reorder or reformat existing lines.
+- **Acknowledge Delayed Requests immediately (`pending-user-requests.md`):** Whenever `$RUN_DIR/pending-user-requests.md` exists (whether running interactively or in a wave), read it first, **immediately run its `mark-read` curl command** (`POST /api/requests/mark-read` with your agent/model name, e.g. `orch-astra`) so the dashboard updates the read receipt before you start working, execute the request, and then run its `resolve` curl command.
 
 For each ready wave:
 
