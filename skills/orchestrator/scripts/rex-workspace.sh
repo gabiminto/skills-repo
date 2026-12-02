@@ -69,6 +69,9 @@ set_window_label() {
   local win_id="$1"
   local label="$2"
   [[ -n "$win_id" && -n "$label" ]] || return 0
+  if "$REX_BIN" window rename ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} "$win_id" "$label" >/dev/null 2>&1; then
+    return 0
+  fi
   local lua
   lua="$(python3 -c 'import json, sys; print(f"rex.session.set_window_label{{ window_id = {json.dumps(sys.argv[1])}, label = {json.dumps(sys.argv[2])} }}")' "$win_id" "$label")"
   "$REX_BIN" do ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -e "$lua" >/dev/null 2>&1 || true
@@ -113,8 +116,9 @@ WS_STATE="${STATE_DIR}/rex-workspace.json"
 USER_SHELL="${SHELL:-/bin/bash}"
 
 SESSION_ARGS=()
-if [[ -n "${REX_SESSION:-}" ]]; then
-  SESSION_ARGS=(-s "$REX_SESSION")
+SESSION_TARGET="${REX_SESSION:-${REX_BLOCK:-}}"
+if [[ -n "$SESSION_TARGET" ]]; then
+  SESSION_ARGS=(-s "$SESSION_TARGET")
 fi
 
 launch_orchestrator_tab() {
@@ -138,10 +142,10 @@ launch_orchestrator_tab() {
   win_id="$(printf '%s' "$left_json" | parse_window_id)"
   set_window_label "$win_id" "Orchestrator"
 
-  right_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$left_id" --split right --size 46 --label "$right_label" --focus=false -c "$PROJECT_DIR" --json -- "$right_cmd")"
+  right_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$left_id" --split right --ratio 46 --label "$right_label" --focus=false -c "$PROJECT_DIR" --json -- "$right_cmd")"
   right_id="$(printf '%s' "$right_json" | parse_block_id)"
 
-  shell_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$right_id" --split below --size 44 --label "Shell · ${PROJECT_NAME}" --focus=false -c "$PROJECT_DIR" --json -- "$USER_SHELL")"
+  shell_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$right_id" --split below --ratio 44 --label "Shell · ${PROJECT_NAME}" --focus=false -c "$PROJECT_DIR" --json -- "$USER_SHELL")"
   shell_id="$(printf '%s' "$shell_json" | parse_block_id)"
 
   python3 - "$WS_STATE" "$PROJECT_NAME" "$PROJECT_DIR" "$lead_tool" "$left_id" "$right_id" "$shell_id" <<'PY'
@@ -182,7 +186,7 @@ launch_audit_tab() {
   audit_win_id="$(printf '%s' "$sup_json" | parse_window_id)"
   set_window_label "$audit_win_id" "${PROJECT_NAME} Audit"
 
-  srv_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$sup_id" --split right --size 48 --label "${PROJECT_NAME} Progress Dashboard" --focus=false -c "$run_dir_abs" --keep-open --json -- python3 "${SCRIPT_DIR}/progress-server.py" --run-dir "$run_dir_abs")"
+  srv_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$sup_id" --split right --ratio 48 --label "${PROJECT_NAME} Progress Dashboard" --focus=false -c "$run_dir_abs" --keep-open --json -- python3 "${SCRIPT_DIR}/progress-server.py" --run-dir "$run_dir_abs")"
   srv_id="$(printf '%s' "$srv_json" | parse_block_id)"
 
   if command -v codexbar >/dev/null 2>&1; then
@@ -194,7 +198,7 @@ launch_audit_tab() {
   else
     ou_cmd="echo 'codexbar not installed'; exec $USER_SHELL"
   fi
-  ou_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$srv_id" --split below --size 45 --label "CodexBar · ${PROJECT_NAME}" --focus=false -c "$PROJECT_DIR" --json -- bash -lc "$ou_cmd")"
+  ou_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$srv_id" --split below --ratio 45 --label "CodexBar · ${PROJECT_NAME}" --focus=false -c "$PROJECT_DIR" --json -- bash -lc "$ou_cmd")"
   ou_id="$(printf '%s' "$ou_json" | parse_block_id)"
 
   echo "Opened ${PROJECT_NAME} Audit tab: supervisor=${sup_id}, server=${srv_id}, codexbar=${ou_id}"

@@ -61,10 +61,15 @@ def find_rex() -> str | None:
     return None
 
 
+def current_session_target() -> str:
+    """Return REX_SESSION or REX_BLOCK (Rex accepts a block ID anywhere -s takes a session)."""
+    return (os.environ.get("REX_SESSION") or os.environ.get("REX_BLOCK") or "").strip()
+
+
 def rex_reachable(rex_bin: str) -> bool:
-    if os.environ.get("REX_SESSION"):
+    if current_session_target():
         return True
-    for probe in ([rex_bin, "list"], [rex_bin, "session", "list"]):
+    for probe in ([rex_bin, "ls"], [rex_bin, "block", "ls"]):
         try:
             res = subprocess.run(probe, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
             if res.returncode == 0:
@@ -79,12 +84,26 @@ def compute_score(priority: str, depth: int) -> float:
     return round(base - max(0, depth - 1) * 2.5, 2)
 
 
-def default_state_path(run_dir: str | None) -> Path:
+def default_state_path(run_dir: str | None, rex_bin: str | None = None) -> Path:
     if run_dir:
         p = Path(run_dir).resolve()
         p.mkdir(parents=True, exist_ok=True)
         return p / "rex-panes.json"
-    sess = os.environ.get("REX_SESSION", "default").replace("/", "_")
+    sess = os.environ.get("REX_SESSION", "").strip()
+    if not sess and rex_bin and current_session_target():
+        try:
+            out = subprocess.check_output(
+                [rex_bin, "session", "inspect", current_session_target(), "--json"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=3,
+            )
+            parsed = json.loads(out)
+            if isinstance(parsed, dict):
+                sess = str(parsed.get("id") or parsed.get("session_id") or "").strip()
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+            pass
+    sess = (sess or "default").replace("/", "_").replace(":", "_")
     return Path(tempfile.gettempdir()) / f"rex-subagents-{sess}.json"
 
 
@@ -107,17 +126,13 @@ def save_state(state_path: Path, data: dict) -> None:
 
 def live_rex_blocks(rex_bin: str) -> set[str] | None:
     """Query Rex for currently open block IDs, or return None if unavailable."""
-    session = os.environ.get("REX_SESSION", "").strip()
+    session = current_session_target()
     cmds = [
-        [rex_bin, "list", "--json"],
         [rex_bin, "block", "ls", "--json"],
+        [rex_bin, "block", "ls", "-A", "--json"],
     ]
     if session:
-        cmds = [
-            [rex_bin, "list", "-s", session, "--json"],
-            [rex_bin, "block", "ls", "-s", session, "--json"],
-            *cmds,
-        ]
+        cmds = [[rex_bin, "block", "ls", "-s", session, "--json"], *cmds]
     for cmd in cmds:
         try:
             out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, text=True, timeout=4)
@@ -127,8 +142,11 @@ def live_rex_blocks(rex_bin: str) -> set[str] | None:
             def walk(obj):
                 if isinstance(obj, dict):
                     for k, v in obj.items():
-                        if k in ("id", "block_id") and isinstance(v, str) and ("block:" in v or len(v) >= 8):
-                            ids.add(v)
+                        if k in ("id", "block_id") and isinstance(v, str):
+                            if v.startswith(("session:", "window:", "split:", "client:")):
+                                continue
+                            if v.startswith("block:") or len(v) >= 8:
+                                ids.add(v)
                         walk(v)
                 elif isinstance(obj, list):
                     for item in obj:
@@ -288,7 +306,17 @@ def set_window_label(rex_bin: str, window_id: str, label: str) -> None:
     """Best-effort label the Rex tab (window) e.g. 'Subagents' or 'Subagents 2'."""
     if not window_id or not label:
         return
-    session = os.environ.get("REX_SESSION", "").strip()
+    session = current_session_target()
+    rename_cmd = [rex_bin, "window", "rename"]
+    if session:
+        rename_cmd += ["-s", session]
+    rename_cmd += [window_id, label]
+    try:
+        res = subprocess.run(rename_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+        if res.returncode == 0:
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
     lua = (
         f'rex.session.set_window_label{{ window_id = {json.dumps(window_id)}, '
         f'label = {json.dumps(label)} }}'
@@ -316,7 +344,7 @@ def cmd_spawn(args: argparse.Namespace) -> int:
     depth = max(1, args.depth)
     score = compute_score(priority, depth)
 
-    state_path = default_state_path(args.run_dir)
+    state_path = default_state_path(args.run_dir, rex_bin)
     lock_path = state_path.with_suffix(".lock")
     sentinel_file: Path | None = None
     if args.wait:
@@ -336,7 +364,7 @@ def cmd_spawn(args: argparse.Namespace) -> int:
         close_after=args.close_after,
     )
 
-    session = os.environ.get("REX_SESSION", "").strip()
+    session = current_session_target()
     block_id = ""
 
     with lock_path.open("w") as lf:
@@ -396,7 +424,7 @@ def cmd_spawn(args: argparse.Namespace) -> int:
             rex_cmd += [
                 "-b", anchor_id,
                 "--split", direction,
-                "--size", str(pct),
+                "--ratio", str(pct),
                 "--label", args.label,
                 "--focus=false",
                 "-c", args.cwd,
@@ -406,6 +434,13 @@ def cmd_spawn(args: argparse.Namespace) -> int:
             ]
             res = subprocess.run(rex_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             if res.returncode != 0:
+                # Retry without --ratio before falling back to a new tab
+                retry_cmd = [c for i, c in enumerate(rex_cmd) if c != "--ratio" and (i == 0 or rex_cmd[i - 1] != "--ratio")]
+                res_retry = subprocess.run(retry_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                if res_retry.returncode == 0:
+                    res = res_retry
+            if res.returncode != 0:
+                print(f"Warning: rex split failed ({res.stderr.strip()}); opening new Subagents tab.", file=sys.stderr)
                 # Fallback to a fresh Subagents tab if the anchor block disappeared
                 tab_num = len(state["tabs"]) + 1
                 tab_name = "Subagents" if tab_num == 1 else f"Subagents {tab_num}"

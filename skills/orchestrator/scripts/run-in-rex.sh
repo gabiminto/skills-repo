@@ -66,8 +66,8 @@ find_rex() {
 
 rex_server_reachable() {
   local bin="$1"
-  [[ -n "${REX_SESSION:-}" ]] && return 0
-  "$bin" list >/dev/null 2>&1 || "$bin" session list >/dev/null 2>&1
+  [[ -n "${REX_SESSION:-}${REX_BLOCK:-}" ]] && return 0
+  "$bin" ls >/dev/null 2>&1 || "$bin" block ls >/dev/null 2>&1
 }
 
 REX_BIN=""
