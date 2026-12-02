@@ -27,10 +27,11 @@ esac
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.local/bin:$PATH"
 export CODEXBAR_DISABLE_KEYCHAIN_ACCESS="${CODEXBAR_DISABLE_KEYCHAIN_ACCESS:-1}"
+CODEXBAR_PROVIDER="${CODEXBAR_PROVIDER:-codex}"
 
 if [[ "$MODE" == "cards" ]]; then
   if command -v codexbar >/dev/null 2>&1; then
-    exec codexbar cards
+    exec codexbar cards --provider "$CODEXBAR_PROVIDER"
   else
     echo "codexbar CLI not found on PATH" >&2
     exit 127
@@ -60,15 +61,15 @@ else
 fi
 
 echo ""
-echo "=== CODEXBAR LIVE QUOTA (codexbar usage --format json) ==="
+echo "=== CODEXBAR LIVE QUOTA (codexbar usage --provider ${CODEXBAR_PROVIDER} --format json) ==="
 if command -v codexbar >/dev/null 2>&1; then
-  codexbar usage --format json --pretty 2>/dev/null \
+  codexbar usage --provider "$CODEXBAR_PROVIDER" --format json --pretty 2>/dev/null \
     || echo '{"status":"error","reason":"codexbar usage failed; check codexbar config providers"}'
 
   if [[ "$MODE" == "cost" ]]; then
     echo ""
-    echo "=== CODEXBAR LOCAL COST SUMMARY (codexbar cost --format json) ==="
-    codexbar cost --format json 2>/dev/null \
+    echo "=== CODEXBAR LOCAL COST SUMMARY (codexbar cost --provider ${CODEXBAR_PROVIDER} --format json) ==="
+    codexbar cost --provider "$CODEXBAR_PROVIDER" --format json 2>/dev/null \
       || echo '{"status":"unavailable","reason":"no local cost data available"}'
   fi
 else

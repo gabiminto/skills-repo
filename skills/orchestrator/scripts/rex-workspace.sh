@@ -189,11 +189,12 @@ launch_audit_tab() {
   srv_json="$("$REX_BIN" split ${SESSION_ARGS[@]+"${SESSION_ARGS[@]}"} -b "$sup_id" --split right --ratio 48 --label "${PROJECT_NAME} Progress Dashboard" --focus=false -c "$run_dir_abs" --keep-open --json -- python3 "${SCRIPT_DIR}/progress-server.py" --run-dir "$run_dir_abs")"
   srv_id="$(printf '%s' "$srv_json" | parse_block_id)"
 
+  local cb_provider="${CODEXBAR_PROVIDER:-codex}"
   if command -v codexbar >/dev/null 2>&1; then
     if command -v watch >/dev/null 2>&1; then
-      ou_cmd="CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1 watch -c -n 60 codexbar cards"
+      ou_cmd="CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1 watch -c -n 60 codexbar cards --provider ${cb_provider}"
     else
-      ou_cmd="while true; do clear; CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1 codexbar cards || true; sleep 60; done"
+      ou_cmd="while true; do clear; CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1 codexbar cards --provider ${cb_provider} || true; sleep 60; done"
     fi
   else
     ou_cmd="echo 'codexbar not installed'; exec $USER_SHELL"

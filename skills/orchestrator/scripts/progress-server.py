@@ -520,9 +520,10 @@ def poll_usage_once() -> None:
         agy_data = {"status": "error", "reason": type(exc).__name__}
 
     cb_data: dict = {"status": "unavailable"}
+    cb_provider = os.environ.get("CODEXBAR_PROVIDER", "codex").strip() or "codex"
     try:
         raw = subprocess.check_output(
-            ["codexbar", "usage", "--format", "json"],
+            ["codexbar", "usage", "--provider", cb_provider, "--format", "json"],
             stderr=subprocess.DEVNULL, text=True, timeout=25,
         )
         parsed = json.loads(raw)
