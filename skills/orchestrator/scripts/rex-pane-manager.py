@@ -4,10 +4,15 @@
 Manages dedicated `Subagents` tabs in Rex (max 10 panes per tab, spilling into
 `Subagents 2`, `Subagents 3`, ...) with:
 - Dynamic growth: starts large (100% -> split -> ...) and subdivides as agents arrive
-- Non-uniform geometry: staggered asymmetric split ratios (42-60%) so edges don't line up rigidly
+- Finished-pane deprioritization: when an agent ends, its pane is relabeled
+  (`✓` / `✗`), shrunk via Rex Lua API, dropped to score -10, and chosen FIRST
+  as the split anchor for the next active agent (which claims ~72% of its space)
+- Non-uniform geometry: staggered asymmetric split ratios (42-62%) for active panes
 - Priority + depth weighting: direct subagents (depth=1) outrank sub-subagents (depth>=2)
-- Dedicated compact zone: sub-subagents (depth>=2) always land in a compact lower zone
-  so parent subagent panes stay large and readable
+- Dedicated compact zone: sub-subagents (depth>=2) route to a compact lower zone
+- Native Rex Program Status Protocol (OSC 7501): emits working / done / error states
+- Readable live output: formats raw OpenCode/Antigravity NDJSON streams into clean,
+  scannable terminal output while preserving raw logs in `--log` for parsers
 - Zero-token 10-minute auto-close: finished panes stay open 10m (Enter=close now,
   Ctrl+C=keep open in interactive shell) while returning immediately to --wait callers
 
@@ -44,6 +49,7 @@ CATEGORY_TO_PRIORITY = {
 }
 
 MAX_PANES_PER_TAB = 10
+FINISHED_STATUSES = ("ok", "failed")
 
 
 def find_rex() -> str | None:
@@ -182,37 +188,55 @@ def prune_tabs(state: dict, rex_bin: str | None) -> None:
     state["tabs"] = cleaned_tabs
 
 
-def choose_split_plan(tab: dict, score: float, depth: int) -> tuple[str, str, int, str]:
-    """Choose (anchor_block_id, direction, pct, zone) with non-uniform geometry.
+def is_finished(blk: dict) -> bool:
+    return blk.get("status") in FINISHED_STATUSES
 
-    - Sub-subagents (depth >= 2) always route to the dedicated `compact` zone.
-    - Direct subagents (depth == 1) dynamically subdivide the `main` zone, with
-      higher-priority tasks claiming a larger percentage of the split and staggered
-      ratios so pane edges look intentionally non-uniform.
+
+def choose_split_plan(tab: dict, score: float, depth: int) -> tuple[str, str, int, str]:
+    """Choose (anchor_block_id, direction, pct, zone) with finished-pane deprioritization.
+
+    - Finished/deactivated panes are ALWAYS split first, giving the new active agent
+      68-74% of that pane's area so active work stays large and finished panes shrink.
+    - Sub-subagents (depth >= 2) route to the dedicated `compact` zone.
+    - Active direct subagents (depth == 1) subdivide the `main` zone with staggered
+      non-uniform ratios weighted by priority.
     """
     blocks = tab["blocks"]
     count = len(blocks)
+    zone = "compact" if depth >= 2 else "main"
+
+    # 1. Always reclaim space from finished/deactivated panes first
+    finished = [b for b in blocks if is_finished(b)]
+    if finished:
+        anchor = min(
+            finished,
+            key=lambda b: (b.get("splits", 0), b.get("finished_at", b.get("created_at", 0))),
+        )
+        direction = "right" if (anchor.get("splits", 0) % 2 == 0) else "below"
+        reclaim_ratios = [72, 68, 74, 70]
+        pct = reclaim_ratios[count % len(reclaim_ratios)]
+        if depth >= 2:
+            pct = max(56, pct - 12)
+        return anchor["block_id"], direction, pct, zone
+
     compact_blocks = [b for b in blocks if b.get("zone") == "compact"]
     main_blocks = [b for b in blocks if b.get("zone") != "compact"] or blocks
 
-    # Dedicated compact zone for sub-subagents (depth >= 2)
+    # 2. Dedicated compact zone for sub-subagents (depth >= 2)
     if depth >= 2:
         if not compact_blocks:
-            # Carve out the compact zone from the lowest-priority main block
             anchor = min(main_blocks, key=lambda b: (b.get("score", 2.0), -b.get("splits", 0)))
             return anchor["block_id"], "below", 34, "compact"
-        # Subdivide least-split compact block with non-uniform staggered ratios
         anchor = min(compact_blocks, key=lambda b: (b.get("splits", 0), b.get("created_at", 0)))
         direction = "right" if (anchor.get("splits", 0) % 2 == 0) else "below"
         staggered = [46, 53, 44, 56, 48]
         pct = staggered[len(compact_blocks) % len(staggered)]
         return anchor["block_id"], direction, pct, "compact"
 
-    # Main zone for direct subagents (depth == 1)
+    # 3. Active main zone for direct subagents (depth == 1)
     if count == 1:
         anchor = main_blocks[0]
         delta = score - anchor.get("score", 2.0)
-        # Non-uniform initial split (never a flat 50/50)
         if delta > 0:
             pct = 58
         elif delta < 0:
@@ -221,7 +245,6 @@ def choose_split_plan(tab: dict, score: float, depth: int) -> tuple[str, str, in
             pct = 46
         return anchor["block_id"], "right", pct, "main"
 
-    # Prefer splitting the least-subdivided, lowest-priority main block
     anchor = min(main_blocks, key=lambda b: (b.get("splits", 0), b.get("score", 2.0)))
     splits = anchor.get("splits", 0)
     direction = "below" if (splits % 2 == 0) else "right"
@@ -237,6 +260,162 @@ def choose_split_plan(tab: dict, score: float, depth: int) -> tuple[str, str, in
     return anchor["block_id"], direction, pct, "main"
 
 
+def _shorten(val: object, limit: int = 120) -> str:
+    text = " ".join(str(val or "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _extract_tool_summary(obj: dict) -> str:
+    for key in ("command", "cmd", "path", "file_path", "filePath", "pattern", "query", "url", "description"):
+        if obj.get(key):
+            return _shorten(obj[key], 96)
+    if obj:
+        pairs = [f"{k}={_shorten(v, 36)}" for k, v in list(obj.items())[:2]]
+        return ", ".join(pairs)
+    return ""
+
+
+def _format_json_event(obj: dict) -> list[str]:
+    """Turn one OpenCode / Antigravity NDJSON event into clean readable terminal lines."""
+    DIM = "\033[2m"
+    BOLD = "\033[1m"
+    CYAN = "\033[36m"
+    GREEN = "\033[32m"
+    RED = "\033[31m"
+    YELLOW = "\033[33m"
+    RST = "\033[0m"
+
+    etype = str(obj.get("type") or obj.get("event") or "").lower()
+
+    # OpenCode `--format json` events
+    if etype == "text":
+        part = obj.get("part") if isinstance(obj.get("part"), dict) else {}
+        text = part.get("text") or obj.get("text") or ""
+        return [str(text)] if str(text).strip() else []
+
+    if etype == "reasoning":
+        part = obj.get("part") if isinstance(obj.get("part"), dict) else {}
+        text = str(part.get("text") or obj.get("text") or "").strip()
+        if not text:
+            return []
+        first = _shorten(text, 110)
+        return [f"{DIM}… {first}{RST}"]
+
+    if etype in ("tool_use", "tool_call", "function_call"):
+        part = obj.get("part") if isinstance(obj.get("part"), dict) else obj
+        tool = part.get("tool") or part.get("name") or obj.get("name") or "tool"
+        state = part.get("state") if isinstance(part.get("state"), dict) else {}
+        inp = state.get("input") or part.get("input") or part.get("args") or obj.get("arguments") or {}
+        if isinstance(inp, str):
+            try:
+                inp = json.loads(inp)
+            except json.JSONDecodeError:
+                inp = {"arg": inp}
+        summary = _extract_tool_summary(inp) if isinstance(inp, dict) else _shorten(inp, 96)
+        status = str(state.get("status") or "").lower()
+        out = [f"{CYAN}{BOLD}▸ {tool}{RST}" + (f" {DIM}{summary}{RST}" if summary else "")]
+        if status == "error":
+            err = _shorten(state.get("error") or state.get("output") or "failed", 140)
+            out.append(f"  {RED}✗ {err}{RST}")
+        return out
+
+    if etype in ("tool_result", "function_response"):
+        tool = obj.get("name") or obj.get("tool") or "tool"
+        is_err = bool(obj.get("is_error") or obj.get("error"))
+        if is_err:
+            err = _shorten(obj.get("error") or obj.get("content") or "failed", 140)
+            return [f"  {RED}✗ {tool}: {err}{RST}"]
+        return []
+
+    if etype == "step_finish":
+        part = obj.get("part") if isinstance(obj.get("part"), dict) else {}
+        reason = part.get("reason") or obj.get("reason") or ""
+        tokens = part.get("tokens") if isinstance(part.get("tokens"), dict) else {}
+        if tokens:
+            tin = tokens.get("input") or 0
+            tout = tokens.get("output") or 0
+            return [f"{DIM}· step {reason} (in={tin} out={tout}){RST}".strip()]
+        return []
+
+    if etype in ("step_start", "session", "init", "ping", "heartbeat", "metadata"):
+        return []
+
+    if etype == "error":
+        err = obj.get("error")
+        if isinstance(err, dict):
+            msg = err.get("message") or err.get("data") or json.dumps(err)
+        else:
+            msg = err or obj.get("message") or "unknown error"
+        return [f"{RED}{BOLD}✗ Error:{RST} {RED}{_shorten(msg, 220)}{RST}"]
+
+    # Antigravity `agy --output-format stream-json` events
+    if etype == "result":
+        res = obj.get("result") if isinstance(obj.get("result"), dict) else obj
+        status = str(res.get("status") or "DONE").upper()
+        color = GREEN if status in ("SUCCESS", "OK", "DONE") else RED
+        icon = "✓" if color == GREEN else "✗"
+        lines = [f"\n{color}{BOLD}{icon} {status}{RST}"]
+        summary = res.get("summary") or res.get("text") or res.get("output") or res.get("error")
+        if isinstance(summary, str) and summary.strip():
+            lines.append(summary.strip())
+        return lines
+
+    if etype in ("message", "assistant", "delta", "content", "output"):
+        for key in ("delta", "text", "content", "message"):
+            val = obj.get(key)
+            if isinstance(val, str) and val.strip():
+                return [val.rstrip("\n")]
+            if isinstance(val, dict):
+                inner = val.get("text") or val.get("content")
+                if isinstance(inner, str) and inner.strip():
+                    return [inner.rstrip("\n")]
+        return []
+
+    # Fallback for unrecognized JSON: show human-readable fields if present, hide noisy telemetry
+    for key in ("error", "message", "text", "content"):
+        val = obj.get(key)
+        if isinstance(val, str) and val.strip():
+            prefix = f"{YELLOW}• {RST}" if key != "error" else f"{RED}✗ {RST}"
+            return [f"{prefix}{val.strip()}"]
+    return []
+
+
+def cmd_format_stream(args: argparse.Namespace) -> int:
+    """Read stdin line-by-line, teeing raw lines to --log while printing clean output to stdout."""
+    log_fh = None
+    if args.log:
+        log_path = Path(args.log)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_fh = log_path.open("w", encoding="utf-8")
+
+    try:
+        for raw_line in sys.stdin:
+            if log_fh is not None:
+                log_fh.write(raw_line)
+                log_fh.flush()
+            stripped = raw_line.strip()
+            if stripped.startswith("{") and stripped.endswith("}"):
+                try:
+                    parsed = json.loads(stripped)
+                    if isinstance(parsed, dict):
+                        rendered = _format_json_event(parsed)
+                        for line in rendered:
+                            sys.stdout.write(line + "\n")
+                        if rendered:
+                            sys.stdout.flush()
+                        continue
+                except json.JSONDecodeError:
+                    pass
+            sys.stdout.write(raw_line)
+            sys.stdout.flush()
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        if log_fh is not None:
+            log_fh.close()
+    return 0
+
+
 def build_wrapper_command(
     cmd: list[str],
     label: str,
@@ -247,7 +426,7 @@ def build_wrapper_command(
     state_path: Path,
     close_after: int,
 ) -> list[str]:
-    """Wrap the agent command so it logs output, signals --wait immediately, and auto-closes after 10m."""
+    """Wrap the agent command with OSC 7501 status, readable stream formatting, and 10m auto-close."""
     mgr_py = str(Path(__file__).resolve())
     inner = " ".join(shlex.quote(c) for c in cmd)
     log_q = shlex.quote(log_file or "")
@@ -259,22 +438,32 @@ def build_wrapper_command(
 
     script = f"""
 set -o pipefail
-printf '=== %s [priority=%s depth={depth}] ===\\n' {label_q} {prio_q}
+printf '\\033]7501;state=working\\033\\\\'
+printf '\\033[1m%s\\033[0m  \\033[2m[%s · depth %d]\\033[0m\\n' {label_q} {prio_q} {depth}
+printf '\\033[2m────────────────────────────────────────\\033[0m\\n'
 LOG_FILE={log_q}
 if [[ -n "$LOG_FILE" ]]; then
-  mkdir -p "$(dirname "$LOG_FILE")"
-  {inner} 2>&1 | tee "$LOG_FILE"
+  {inner} 2>&1 | python3 -u {mgr_q} format-stream --log "$LOG_FILE"
   rc=${{PIPESTATUS[0]}}
 else
-  {inner}
-  rc=$?
+  {inner} 2>&1 | python3 -u {mgr_q} format-stream
+  rc=${{PIPESTATUS[0]}}
+fi
+if [[ "$rc" -eq 0 ]]; then
+  printf '\\033]7501;state=done\\033\\\\'
+else
+  printf '\\033]7501;state=error\\033\\\\'
 fi
 if [[ -n {sent_q} ]]; then
   printf '%s\\n' "$rc" > {sent_q}
 fi
 python3 {mgr_q} mark-done --state {state_q} --block "${{REX_BLOCK:-}}" --exit-code "$rc" --close-after {close_after} 2>/dev/null || true
 mins=$(( ({close_after} + 59) / 60 ))
-printf '\\n=== Finished (exit %d) — auto-closing pane in %dm (Enter=close now, Ctrl+C=keep open) ===\\n' "$rc" "$mins"
+if [[ "$rc" -eq 0 ]]; then
+  printf '\\n\\033[32m✓ Done (exit 0)\\033[0m \\033[2m— closing in %dm (Enter=close, Ctrl+C=keep)\\033[0m\\n' "$mins"
+else
+  printf '\\n\\033[31m✗ Failed (exit %d)\\033[0m \\033[2m— closing in %dm (Enter=close, Ctrl+C=keep)\\033[0m\\n' "$rc" "$mins"
+fi
 trap 'printf "\\nKeeping pane open.\\n"; exec "${{SHELL:-/bin/bash}}"' INT
 if [[ -r /dev/tty ]]; then
   read -r -t {close_after} _ </dev/tty || true
@@ -302,6 +491,19 @@ def parse_creation_ids(stdout: str) -> tuple[str, str]:
     return f"unknown-{time.time_ns()}", ""
 
 
+def run_rex_lua(rex_bin: str, lua: str, session: str = "") -> bool:
+    cmd = [rex_bin, "do"]
+    target = session or current_session_target()
+    if target:
+        cmd += ["-s", target]
+    cmd += ["-e", lua]
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+        return res.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def set_window_label(rex_bin: str, window_id: str, label: str) -> None:
     """Best-effort label the Rex tab (window) e.g. 'Subagents' or 'Subagents 2'."""
     if not window_id or not label:
@@ -321,14 +523,29 @@ def set_window_label(rex_bin: str, window_id: str, label: str) -> None:
         f'rex.session.set_window_label{{ window_id = {json.dumps(window_id)}, '
         f'label = {json.dumps(label)} }}'
     )
-    cmd = [rex_bin, "do"]
-    if session:
-        cmd += ["-s", session]
-    cmd += ["-e", lua]
-    try:
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
-    except (OSError, subprocess.SubprocessError):
-        pass
+    run_rex_lua(rex_bin, lua, session)
+
+
+def deprioritize_finished_pane(rex_bin: str, block_id: str, label: str, exit_code: int) -> None:
+    """Relabel a finished pane (`✓`/`✗`) and nudge its split smaller so active panes dominate."""
+    if not rex_bin or not block_id:
+        return
+    prefix = "✓" if exit_code == 0 else "✗"
+    clean_label = label.lstrip("✓✗ ").strip()
+    new_label = f"{prefix} {clean_label}" if clean_label else prefix
+    lua_label = (
+        f'rex.session.set_block_label{{ block_id = {json.dumps(block_id)}, '
+        f'label = {json.dumps(new_label)} }}'
+    )
+    run_rex_lua(rex_bin, lua_label)
+    # Best-effort shrink via Rex Lua API (no-op if solo pane or unsupported signature)
+    for direction in ("left", "up"):
+        lua_resize = (
+            f'rex.session.resize_pane{{ block_id = {json.dumps(block_id)}, '
+            f'direction = {json.dumps(direction)}, amount = 12 }}'
+        )
+        if run_rex_lua(rex_bin, lua_resize):
+            break
 
 
 def cmd_spawn(args: argparse.Namespace) -> int:
@@ -372,7 +589,6 @@ def cmd_spawn(args: argparse.Namespace) -> int:
         state = load_state(state_path)
         prune_tabs(state, rex_bin)
 
-        # Find first Subagents tab with < MAX_PANES_PER_TAB live blocks
         target_tab = None
         for tab in state["tabs"]:
             if len(tab.get("blocks", [])) < MAX_PANES_PER_TAB:
@@ -434,14 +650,12 @@ def cmd_spawn(args: argparse.Namespace) -> int:
             ]
             res = subprocess.run(rex_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             if res.returncode != 0:
-                # Retry without --ratio before falling back to a new tab
                 retry_cmd = [c for i, c in enumerate(rex_cmd) if c != "--ratio" and (i == 0 or rex_cmd[i - 1] != "--ratio")]
                 res_retry = subprocess.run(retry_cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                 if res_retry.returncode == 0:
                     res = res_retry
             if res.returncode != 0:
                 print(f"Warning: rex split failed ({res.stderr.strip()}); opening new Subagents tab.", file=sys.stderr)
-                # Fallback to a fresh Subagents tab if the anchor block disappeared
                 tab_num = len(state["tabs"]) + 1
                 tab_name = "Subagents" if tab_num == 1 else f"Subagents {tab_num}"
                 fb_cmd = [rex_bin, "run"]
@@ -492,8 +706,6 @@ def cmd_spawn(args: argparse.Namespace) -> int:
         print(block_id)
         return 0
 
-    # Wait until the agent writes its exit code to sentinel_file (returns immediately,
-    # while the Rex pane stays open for 10m to auto-close!)
     assert sentinel_file is not None
     try:
         while not sentinel_file.exists():
@@ -514,6 +726,7 @@ def cmd_mark_done(args: argparse.Namespace) -> int:
     if not state_path.is_file() or not args.block:
         return 0
     lock_path = state_path.with_suffix(".lock")
+    finished_label = ""
     with lock_path.open("w") as lf:
         fcntl.flock(lf, fcntl.LOCK_EX)
         state = load_state(state_path)
@@ -523,15 +736,20 @@ def cmd_mark_done(args: argparse.Namespace) -> int:
                 if blk.get("block_id") == args.block:
                     blk["status"] = "ok" if args.exit_code == 0 else "failed"
                     blk["exit_code"] = args.exit_code
+                    blk["score"] = -10.0
                     blk["finished_at"] = now
                     blk["expires_at"] = now + args.close_after
+                    finished_label = str(blk.get("label") or "")
         save_state(state_path, state)
+    rex_bin = find_rex()
+    if rex_bin:
+        deprioritize_finished_pane(rex_bin, args.block, finished_label, args.exit_code)
     return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
-    state_path = default_state_path(args.run_dir)
     rex_bin = find_rex()
+    state_path = default_state_path(args.run_dir, rex_bin)
     state = load_state(state_path)
     prune_tabs(state, rex_bin)
     save_state(state_path, state)
@@ -561,6 +779,9 @@ def main() -> int:
     p_md.add_argument("--exit-code", type=int, default=0)
     p_md.add_argument("--close-after", type=int, default=600)
 
+    p_fs = sub.add_parser("format-stream")
+    p_fs.add_argument("--log", default="")
+
     p_st = sub.add_parser("status")
     p_st.add_argument("--run-dir", default="")
 
@@ -574,6 +795,8 @@ def main() -> int:
         return cmd_spawn(args)
     if args.cmd == "mark-done":
         return cmd_mark_done(args)
+    if args.cmd == "format-stream":
+        return cmd_format_stream(args)
     return cmd_status(args)
 
 
