@@ -12,6 +12,7 @@ Concrete component patterns synthesized from the curated UI stack (`shadcn/ui`, 
 | **`shadcn`** | Real `shadcn/ui` CLI workflow (`info --json`, `docs`, `add --dry-run`), CVA variants, Radix/Base UI composition | Keep `frontend-craft` semantic tokens and tonal surfaces (no harsh borders) |
 | **`ui-design-brain`** | 60+ component ergonomics (8px grid, single primary CTA per section, sticky right-aligned tables, skeleton states, no rainbow badges) | Apply `frontend-craft` fonts & two-tone tokens rather than generic SaaS blue |
 | **`web-design-guidelines`** | Final `file:line` accessibility, contrast, spacing, and interaction audit | Run once after build, fix in one batch |
+| **`fix-layout-shift`** | Cold-cache throttled CLS audit across desktop/mobile loads & interactive flows | Fix root causes (reserved space, `aspect-ratio`, `size-adjust` font fallbacks, `tabular-nums`, content-sized skeletons) |
 
 ## 2. Modern Surface & Dither Placement Rules
 

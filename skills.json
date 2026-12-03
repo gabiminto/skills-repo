@@ -175,6 +175,14 @@
       "mode": "single"
     },
     {
+      "name": "fix-layout-shift",
+      "type": "git",
+      "repo": "https://github.com/emilkowalski/skills.git",
+      "ref": "main",
+      "subpath": "skills/fix-layout-shift",
+      "mode": "single"
+    },
+    {
       "name": "limrun-xcode",
       "type": "git",
       "repo": "https://github.com/limrun-inc/skills.git",

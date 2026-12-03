@@ -1,11 +1,11 @@
 ---
 name: frontend-craft
-description: Design, build, critique, and polish production-grade web interfaces pairing a minimal two-tone dithered editorial aesthetic (subtle organic corner Bayer blobs, gradient-masked button dithering, 100% solid opaque tonal surfaces, clean solid meters, curated open-source display + pixel/mono typography, subtle grain) with modern UI component systems (dithercn, draw-icons, shadcn/ui, ui-design-brain, web-design-guidelines, Tailwind CSS, Radix UI, Tabler Icons, Sonner, Vaul, cmdk, Recharts/Tremor, Magic UI, Mantine, daisyUI, Storybook). Use whenever the user asks to build, redesign, style, audit, or polish a website, landing page, web app, dashboard, UI component, or design system.
+description: Design, build, critique, and polish production-grade web interfaces pairing a minimal two-tone dithered editorial aesthetic (subtle organic corner Bayer blobs, gradient-masked button dithering, 100% solid opaque tonal surfaces, clean solid meters, curated open-source display + pixel/mono typography, subtle grain) with modern UI component systems (dithercn, draw-icons, shadcn/ui, ui-design-brain, web-design-guidelines, fix-layout-shift, Tailwind CSS, Radix UI, Tabler Icons, Sonner, Vaul, cmdk, Recharts/Tremor, Magic UI, Mantine, daisyUI, Storybook). Use whenever the user asks to build, redesign, style, audit, or polish a website, landing page, web app, dashboard, UI component, or design system.
 ---
 
 # Frontend Craft
 
-Build distinctive, calm, production-grade web interfaces that fuse a **minimal two-tone dithered editorial aesthetic** with **modern, un-cluttered UI component craft** — coordinating companion skills `dithercn`, `draw-icons`, `shadcn`, `ui-design-brain`, and `web-design-guidelines` without falling into boxy bordered rectangles, translucent glassmorphism, or generic AI templates.
+Build distinctive, calm, production-grade web interfaces that fuse a **minimal two-tone dithered editorial aesthetic** with **modern, un-cluttered UI component craft** — coordinating companion skills `dithercn`, `draw-icons`, `shadcn`, `ui-design-brain`, `web-design-guidelines`, and `fix-layout-shift` without falling into boxy bordered rectangles, translucent glassmorphism, layout shifts, or generic AI templates.
 
 ## Companion Skills (Use Together)
 
@@ -14,6 +14,7 @@ Build distinctive, calm, production-grade web interfaces that fuse a **minimal t
 - **`shadcn`** (`shadcn-ui/ui`): Use for React/Next.js/Vite projects with `components.json` — inspect via `npx shadcn@latest info --json`, compose real primitives (`FieldGroup`/`Field`, `ToggleGroup`, `Tabs`, `Sheet`/`Drawer`, `Dialog`, `Alert`, `Empty`, `Skeleton`, `Separator`, `Command`, `Chart`), use `gap-*` and `size-*`, and never hand-roll styled `div`s when a component exists.
 - **`ui-design-brain`** (`carmahhawwari/ui-design-brain`): Use for component ergonomics across 60+ UI patterns (8px spacing grid, verb-first buttons with one primary CTA per section, sticky table headers with right-aligned numbers, skeleton loaders over spinners, no rainbow badges, shadow OR subtle tonal surface — never heavy borders everywhere).
 - **`web-design-guidelines`** (`vercel-labs/agent-skills`): Use as the final `file:line` review pass to audit spacing, contrast, focus management, motion, and accessibility.
+- **`fix-layout-shift`** (`emilkowalski/skills`): Audit and eliminate Cumulative Layout Shift (CLS) on cold-cache throttled loads and interactive flows at desktop and mobile widths — fixing root causes via reserved space, explicit media dimensions/`aspect-ratio`, metric-matched font fallbacks (`size-adjust`), `tabular-nums`, and content-sized skeletons.
 
 All companion skills MUST remain subordinate to the visual direction and typography rules below so every interface keeps the minimal two-tone dithered character.
 
@@ -72,14 +73,15 @@ Use one clean default stack rather than mixing competing libraries (see `referen
 - **Motion accents:** **Magic UI** sparingly (at most 1–2 focal accents on `Persuade` or `Experience` surfaces). Skip beams/marquees on `Operate` or `Read` screens.
 - **Component workshop:** **Storybook** to verify `default`, `loading`, `empty`, `error`, `disabled`, dark/light, and `390px` mobile states in isolation.
 
-## Step 5: Enforce the Anti-Slop & Anti-Clutter Quality Floor
+## Step 5: Enforce the Anti-Slop, Anti-Clutter & Zero-Layout-Shift Floor
 
 - Skip boxy bordered rectangles around every element, translucent/glassmorphic surfaces, dithered progress bars, rainbow status badges, eyebrow tag spam, cards nested inside cards, unrequested purple-to-blue gradients, neon glows, placeholder-only inputs, and generic 3-column icon grids.
+- **Prevent layout shift (CLS = 0) from first paint:** Always set explicit `width`/`height` or `aspect-ratio` boxes on images, videos, and embeds; pair bundled `@font-face` rules with metric-matched fallback descriptors (`size-adjust`, `ascent-override`, `descent-override`) so fonts don't reflow on swap; use `tabular-nums` on live counters, prices, and timestamps; match skeleton dimensions to the final content height; and reserve space for async banners, badges, and toolbars so interactive targets never jump mid-click.
 - Enforce baseline craft without announcing it: responsive down to `390px` mobile, `44px` touch targets, `16px` mobile input font size, visible keyboard focus rings, WCAG AA contrast, semantic headings (one `h1`, no skipped levels), `tabular-nums` on numbers, and `prefers-reduced-motion` support.
-- Handle real states: `loading` (skeletons over spinners), `empty` (helpful copy + CTA), `error`, and inline form validation.
+- Handle real states: `loading` (content-sized skeletons over spinners), `empty` (helpful copy + CTA), `error`, and inline form validation.
 
 ## Step 6: Refine and Verify (Bounded Loop)
 
 1. Build the complete view first.
-2. Run a `web-design-guidelines` audit pass and inspect real screenshots at desktop (`1440px`) and mobile (`390px`) in one batched check.
-3. Fix every visual, clutter, overflow, contrast, or alignment issue in one batch, confirm once, then stop.
+2. Run a `web-design-guidelines` audit pass, inspect real screenshots at desktop (`1440px`) and mobile (`390px`), and run a `fix-layout-shift` pass (cold cache + throttled load + clicking primary flows) for any multi-view or data-fetching web app.
+3. Fix every visual, clutter, layout-shift, overflow, contrast, or alignment issue in one batch, confirm once, then stop.

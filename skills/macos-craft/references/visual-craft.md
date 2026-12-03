@@ -45,6 +45,7 @@ Build dithering natively via SwiftUI `Canvas` or GPU Metal `.colorEffect` (`Shad
 - **SF Symbols + `draw-icons`:** Use **SF Symbols** (muted `.secondary` on unselected sidebar rows) for standard Mac chrome, and **`draw-icons`** for custom product glyphs and layered macOS app icons. Never use emoji as UI icons.
 - **Native SwiftUI 6 Motion First:**
   - `.contentTransition(.numericText())` + `.snappy(duration: 0.30)` on live counters, progress bytes, and percentages so toggling options in the inspector visibly rolls numbers on the center sheet.
+  - **Zero layout jitter:** Reserve stable frames for `AsyncImage`, dynamic status pills, and loading placeholders, and always apply `.monospacedDigit()` to live counters/timers so adjacent buttons and labels never shift horizontally or jump mid-click.
   - `.symbolEffect(.bounce)` on drag-over / completion and `.symbolEffect(.pulse)` on active runs.
   - `KeyframeAnimator` for tactile error micro-shakes (`-6 → 6 → -3 → 3 → 0`) and `.spring(duration: 0.22, bounce: 0.15)` on press/reveal transitions.
   - Optional SPM escape hatches: **[EmergeTools/Pow](https://github.com/EmergeTools/Pow)** for playful Change Effects / transitions, **[twostraws/Inferno](https://github.com/twostraws/Inferno)**-style Metal shaders for 120Hz GPU dithering/grain, and **Rive/Lottie** only for custom illustrated assets.
