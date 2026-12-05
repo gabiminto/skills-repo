@@ -1,23 +1,28 @@
 # skills-repo
 
-My setup for keeping agent skills, subagents, OpenCode/OpenUsage configs, and their CLI tools in sync across macOS and Linux (including Arch / Pond OS with Fish).
+Cross-platform Global Skills Hub for keeping AI coding agent skills, custom subagents, bundled open-source fonts, OpenCode/OpenUsage configs, and CLI tools in sync across **macOS** and **Linux** (including Arch / Pond OS with Fish).
 
 Instead of copying third-party skills into git and letting them go stale, this repo splits things cleanly:
 
-- **Custom and local skills** live in `skills/` and stay versioned here.
+- **Custom skills** live in `skills/` and stay versioned here.
 - **External skills** live in `skills.json` and get cloned into a git-ignored `.external-skills/` folder straight from their upstream repos.
-- **OpenCode & OpenUsage configs** live in `configs/{opencode,openusage}/` and symlink into `~/.config/` with automatic `.bak` backups and secret scanning on import.
+- **Bundled SIL OFL fonts** live in `fonts/` and install automatically into your OS user font directory (`~/Library/Fonts` on macOS, `~/.local/share/fonts` on Linux).
+- **OpenCode & OpenUsage configs** live in `configs/{opencode,openusage}/` with secret scanning on import; stateful files like `openusage/settings.json` are copied once per machine so local auto-detected paths never dirty git.
 - **CLI dependencies** (`opencode`, `agy`, `codexbar`, `lim`, `gemini-api`) are listed in `skills.json`, checked before installing, synced only when the list changes, and upgraded once a week.
 
-## Getting Started
+## New Machine Quick Start
+
+Clone this repository on any macOS or Linux machine (Bash, Zsh, or Fish) and run:
 
 ```bash
-# Check/install missing CLI deps, pull external skills, link skills & configs globally
+# Check/install missing CLI deps, pull external skills, install fonts, and link skills & configs globally
 ./install.sh
 
-# Turn on the 5-hour delta sync and the weekly full update (crontab or Linux systemd user timers)
+# Optional: turn on the 5-hour delta sync and weekly full update (crontab, systemd --user, or launchd)
 ./setup-autosync.sh --install
 ```
+
+On **Fish**, add `~/.local/bin` and `~/.opencode/bin` to your PATH (`fish_add_path ~/.local/bin ~/.opencode/bin`).
 
 ### Where skills and configs get linked
 
@@ -90,26 +95,34 @@ Logs stay trimmed to 200 lines in `~/.local/state/skills-hub/sync.log` and `~/.l
 
 ## What's Inside
 
-### Custom & Local Skills (`skills/`)
-- **`orchestrator`** (`@orchestrator` / `/orchestrator`): Explicit-invoke multi-agent orchestration across GPT-6.2 Sol, GPT-6.2 Astra, Claude Sonnet 5.5, and Gemini 4 Hydrogen. Runs head/worker agents in visible Rex panes via OpenCode and Antigravity (`agy`), and launches the **Progress Update Server** in its own Rex pane with automatic OS dark/light theme sync, rendered Markdown message boards, verbose CLI logs, private [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) HTTPS, and [`rex forward`](https://www.superlogical.com/rex/docs/reference/cli) port forwarding support.
-- **`bounce-orchestration`** (`@bounce-orchestration` / `/bounce-orchestration`): Explicit-invoke overnight bounce loop alternating bounded waves between Antigravity (`agy`) and OpenCode (`opencode run`) in Rex panes until a confirmed `cutoff`. Includes an outer **`watchdog.py`** auto-recovery runner that restarts `run.py` if it drops out prematurely before cutoff (visible live in the dashboard's Auto-Recovery view), periodic cross-provider review waves, a `HALF_OPEN` circuit breaker, and a local git backup branch.
-- **`gemini-api`**: Optional wrapper for Google's [`gemini-api` CLI](https://github.com/google-gemini/gemini-api-cli) for generating images/audio/music/video, analyzing PDFs/media, transcribing recordings, or running background Deep Research agents.
+### Custom Skills (`skills/`)
+- **`orchestrator`**: Multi-agent orchestration across OpenCode and Antigravity (`agy`) with dynamic priority-weighted Rex panes (auto-deprioritizing finished panes, OSC 7501 status reporting, readable NDJSON stream formatting) and a local **Progress Update Server** with OS theme sync, delayed-request read receipts, private Tailscale Serve HTTPS, and `rex forward` port forwarding support.
+- **`bounce-orchestration`**: Overnight autonomous bounce loop alternating bounded waves between Antigravity (`agy`) and OpenCode (`opencode run`) in Rex panes until a confirmed `cutoff`, with `watchdog.py` auto-recovery, cross-provider reviews, a `HALF_OPEN` circuit breaker, and a local git backup branch.
+- **`frontend-craft`**: Production web design & engineering skill pairing a two-tone dithered editorial aesthetic (100% solid opaque surfaces, corner-anchored Bayer blobs, gradient-masked primary buttons, bundled SIL OFL typography) with `dithercn`, `draw-icons`, `shadcn`, `ui-design-brain`, `web-design-guidelines`, and `fix-layout-shift`.
+- **`macos-craft`**: Native macOS 27 SwiftUI & AppKit skill pairing full-bleed Paper/Ash sheets, a single unified `.inspector`, bundled typography, and SwiftUI 6 motion with MV + `@Observable` architecture, Sparkle/DMG distribution, and bundled `xctrace` Instruments profiling scripts.
+- **`gemini-api`**: Wrapper for Google's `gemini-api` CLI for media generation, PDF/media analysis, transcription, and Deep Research.
 - **`amphetamine`**: Controls macOS `amphetamine` CLI keep-awake sessions.
 - **`yab-browser`**: Drives the Yab browser on macOS via its CLI/MCP tools.
 
 ### Upstream Skills (`skills.json`)
-- **Git repos:** `find-skills` ([vercel-labs/skills](https://github.com/vercel-labs/skills)), `gemini-frontend-design` ([google-gemini/demolab](https://github.com/google-gemini/demolab)), `draw-icons` ([ronykax/skills](https://github.com/ronykax/skills)), `humanizer` ([blader/humanizer](https://github.com/blader/humanizer)), `codehygiene` ([brianbell-x/codehygiene](https://github.com/brianbell-x/codehygiene)), `write-swift` ([emilkowalski/skills](https://github.com/emilkowalski/skills)), and `limrun-xcode` ([limrun-inc/skills](https://github.com/limrun-inc/skills)).
+- **Git repos:** `find-skills` (`vercel-labs/skills`), `dithercn` (`opencoredev/dithercn`), `draw-icons` (`ronykax/skills`), `shadcn` (`shadcn-ui/ui`), `ui-design-brain` (`carmahhawwari/ui-design-brain`), `web-design-guidelines` (`vercel-labs/agent-skills`), `fix-layout-shift` & `write-swift` (`emilkowalski/skills`), `humanizer` (`blader/humanizer`), `codehygiene` (`brianbell-x/codehygiene`), and `limrun-xcode` (`limrun-inc/skills`).
 - **CLI setup:** `rex` (`rex skill setup`). Warns cleanly and continues if `rex` isn't installed.
 
 ### Tracked Dependencies (`skills.json`)
-- `opencode` ([OpenCode V2](https://github.com/anomalyco/opencode))
-- `antigravity` / `agy` ([Google Antigravity CLI](https://antigravity.google/docs/install/))
-- `codexbar` ([CodexBar CLI](https://github.com/steipete/CodexBar))
+- `opencode` (OpenCode V2)
+- `antigravity` / `agy` (Google Antigravity CLI)
+- `codexbar` (CodexBar CLI)
 - `limrun-cli` (`lim`)
-- `gemini-api` ([Gemini API CLI](https://github.com/google-gemini/gemini-api-cli))
+- `gemini-api` (Gemini API CLI)
 
 ## Checking OpenCode Model IDs
 
 ```bash
 ./install.sh --check-models
 ```
+
+## Licenses & Credits
+
+- Repository scripts, skills, and documentation: [MIT License](LICENSE).
+- Bundled fonts in `fonts/`: SIL Open Font License (each font family's license is preserved in its folder).
+- `skills/macos-craft/scripts/`: MIT-licensed Instruments `xctrace` scripts from `AvdLee/SwiftUI-Agent-Skill` (see `LICENSE-SwiftUI-Agent-Skill.txt`).

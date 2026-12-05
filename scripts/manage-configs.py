@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import json
 import os
 import re
 import shutil
@@ -61,6 +62,7 @@ def config_targets() -> dict[str, dict]:
             "target_dir": cfg / "openusage",
             "import_files": ["settings.json"],
             "import_globs": ["themes/*.json"],
+            "copy_files": {"settings.json"},
         },
     }
 
@@ -135,10 +137,21 @@ def cmd_link(args: argparse.Namespace) -> int:
         if not rels:
             continue
 
+        copy_files = spec.get("copy_files", set())
         for rel in rels:
             src = repo_app_dir / rel
             dst = target_dir / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
+
+            # Stateful files like openusage/settings.json are copied once so runtime
+            # auto-detection never writes local paths back into the git repo.
+            if str(rel) in copy_files:
+                if dst.is_symlink() and os.readlink(dst) == str(src):
+                    dst.unlink()
+                    shutil.copy2(src, dst)
+                elif not dst.exists():
+                    shutil.copy2(src, dst)
+                continue
 
             if args.copy:
                 if dst.is_symlink():
@@ -234,7 +247,19 @@ def cmd_import(args: argparse.Namespace) -> int:
                 continue
 
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src.resolve(), dst)
+            if app == "openusage" and rel.name == "settings.json":
+                try:
+                    parsed = json.loads(content)
+                    if isinstance(parsed, dict):
+                        for k in ("auto_detected_accounts", "integrations", "accounts"):
+                            parsed.pop(k, None)
+                        dst.write_text(json.dumps(parsed, indent=2) + "\n", encoding="utf-8")
+                    else:
+                        shutil.copy2(src.resolve(), dst)
+                except json.JSONDecodeError:
+                    shutil.copy2(src.resolve(), dst)
+            else:
+                shutil.copy2(src.resolve(), dst)
             imported += 1
             print(f"[ok]   Imported {src} -> {dst.relative_to(repo_root)}")
 

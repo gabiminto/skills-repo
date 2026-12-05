@@ -4,6 +4,13 @@
 *.log
 *.tmp
 
+# Compiled architecture PDF & LaTeX build artifacts
+docs/*.pdf
+docs/*.aux
+docs/*.out
+docs/*.fls
+docs/*.fdb_latexmk
+
 # Never commit auth/token/secret files under configs/
 configs/**/auth.json
 configs/**/*auth*

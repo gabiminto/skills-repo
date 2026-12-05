@@ -189,27 +189,6 @@
     "min_confidence": 0.8
   },
   "auto_detect": true,
-  "accounts": null,
-  "auto_detected_accounts": [
-    {
-      "id": "codex-cli",
-      "provider": "codex",
-      "auth": "local",
-      "binary": "/home/linuxbrew/.linuxbrew/bin/codex"
-    },
-    {
-      "id": "antigravity",
-      "provider": "antigravity",
-      "auth": "local",
-      "binary": "/home/gabi/.local/bin/agy"
-    }
-  ],
-  "integrations": {
-    "antigravity": {
-      "installed": true,
-      "version": "0.26.3"
-    }
-  },
   "export": {
     "target": "",
     "interval_seconds": 0,
