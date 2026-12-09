@@ -76,6 +76,12 @@ Structure the page in three calm bands separated by whitespace (`8px` grid) and 
 3. **Optional Secondary Drawer or Tab (only when needed):**
    - Add a quiet Logs, Transfers, or Operator Notes tab only if the project produces actionable messages or needs operator handoffs. Skip it for simple single-purpose monitors.
 
+## Browser Tab Icon (SVG Favicon via `draw-icons`)
+
+- Use the `draw-icons` skill to craft a bespoke, simple SVG metaphor for the project (bold shapes on a clean `24x24` or `32x32` viewBox so it stays unmistakable at `16x16` browser tab size).
+- Pair the dashboard's solid ground (`#101214`) or rounded tile with crisp `#ECE7DC` / `#E86A2C` geometry (or include an internal `<style>` with `@media (prefers-color-scheme: light)` when OS theme sync is enabled).
+- Embed directly in `<head>` via `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,...">` (or serve `/favicon.svg` from `server.py` with `image/svg+xml` MIME type) so there are zero external dependencies and zero `/favicon.ico` 404s.
+
 ## Mobile-First Rules (`<= 540px`)
 
 - Include `<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">`, `<meta name="theme-color" content="#101214">`, and `<meta name="apple-mobile-web-app-capable" content="yes">`.

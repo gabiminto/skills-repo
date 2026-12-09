@@ -1,6 +1,6 @@
 ---
 name: project-dashboard
-description: Build lightweight, self-hosted live operational dashboards for running projects, background jobs, distributed workers, training runs, builds, pipelines, or local services. Pairs a zero-dependency Python stdlib server (hybrid pull/push telemetry, command queue, rolling throughput, automatic Tailscale Serve HTTPS and tailnet HTTP serving) with a single-file frontend-craft Operate Mode UI (solid matte surfaces, bundled fonts, dual spatial + quantitative progress visuals, smooth 1s client extrapolation, and mobile-first ergonomics). Use whenever the user asks to build a project dashboard, job monitor, worker status page, live progress tracker, or local control panel for a running task.
+description: Build lightweight, self-hosted live operational dashboards for running projects, background jobs, distributed workers, training runs, builds, pipelines, or local services. Pairs a zero-dependency Python stdlib server (hybrid pull/push telemetry, command queue, rolling throughput, automatic Tailscale Serve HTTPS and tailnet HTTP serving) with a single-file frontend-craft Operate Mode UI (solid matte surfaces, bundled fonts, custom SVG tab icon via draw-icons, dual spatial + quantitative progress visuals, smooth 1s client extrapolation, and mobile-first ergonomics). Use whenever the user asks to build a project dashboard, job monitor, worker status page, live progress tracker, or local control panel for a running task.
 ---
 
 # Project Dashboard
@@ -10,6 +10,7 @@ Build calm, zero-dependency, self-hosted operational dashboards for long-running
 ## Companion Skills
 
 - **`frontend-craft`**: Follow its Operate Mode aesthetic rules (100% solid opaque matte surfaces, tonal hierarchy over border clutter, corner-anchored Bayer blob, bottom-edge halftone primary CTA, clean solid `6px` progress bars, bundled SIL OFL typography, and zero layout shift).
+- **`draw-icons`**: Design a custom, domain-specific SVG icon for the browser tab favicon (and any bespoke status or worker marks) so the dashboard tab is immediately recognizable alongside other open tabs.
 
 ## When to Use
 
@@ -70,7 +71,10 @@ Read `references/ui-and-visuals.md` for exact color tokens, layout patterns, and
 3. **Extrapolate smoothly between relaxed polls:**
    - Poll `/api/status` every `10s` and `/api/rate` every `30s` to keep network and battery usage minimal.
    - Run a `1s` client-side `renderEstimatedTick` loop that advances elapsed/idle timers (`+1s`), decrements active ETAs (`-1s`), and smoothly interpolates progress (`done + avg_rate * dt`), snapping cleanly to server ground truth on each sync.
-4. **Make mobile a first-class surface (`<= 540px`):**
+4. **Add a custom SVG browser tab icon (`draw-icons`):**
+   - Use the `draw-icons` skill to design a clean, high-contrast custom SVG icon tailored to the project (legible at `16x16` tab size, using the dashboard's matte palette and primary accent).
+   - Wire it as `<link rel="icon" type="image/svg+xml" href="...">` (inlined as a data URI or served from `/favicon.svg`) so the browser tab never falls back to a generic globe or triggers `/favicon.ico` 404s.
+5. **Make mobile a first-class surface (`<= 540px`):**
    - Set `viewport-fit=cover`, dark `theme-color`, and `apple-mobile-web-app-capable` so the dashboard feels native when pinned to a phone home screen.
    - Enforce `44px` minimum touch targets, single-column collapse, stacked key/value rows with `overflow-wrap: anywhere`, and a scaled-down ambient corner Bayer blob so nothing clips or overflows horizontally.
 
@@ -80,7 +84,7 @@ Run concrete checks before finishing:
 
 1. **Syntax check the backend:** Run `python3 -m py_compile server.py`.
 2. **Smoke-test the HTTP server and Tailscale access:** Start `server.py` on an ephemeral or target port, verify `GET /`, `GET /api/status`, `GET /api/rate`, and `GET /fonts/FunnelDisplay.ttf` return HTTP `200`, verify a mock `POST /api/worker/<id>` or `POST /api/control` updates state cleanly, and confirm the printed Tailscale URL is actually reachable over the tailnet.
-3. **Check desktop and mobile viewports:** Verify zero console errors, zero horizontal overflow at `390px` width, crisp `tabular-nums` alignment during `1s` ticks, inactive bars turning muted gray, and zero layout shift on poll refresh.
+3. **Check desktop and mobile viewports:** Verify zero console errors (including a crisp SVG tab icon with no `/favicon.ico` 404s), zero horizontal overflow at `390px` width, crisp `tabular-nums` alignment during `1s` ticks, inactive bars turning muted gray, and zero layout shift on poll refresh.
 
 ## Gotchas
 
