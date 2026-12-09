@@ -49,7 +49,18 @@ Keep polling relaxed (`10s` for `/api/status`, `30s` for `/api/rate`) and let th
 
 When a control overrides an automatic condition (such as "Skip idle" or "Force start" on a worker that polls every `10-15s`), hold the optimistic UI state for a `15-20s` grace window (`overrideUntilMs`) so an in-flight status response does not flip the button back before the worker processes the command.
 
-## Deployment and Access
+## Tailscale Access and Deployment
 
-- Bind to `0.0.0.0:PORT` (configurable via `PORT` env var or `--port` flag) so the dashboard works on `localhost` and across Tailscale/LAN devices immediately.
-- Run under `systemd --user` on Linux, `launchd` on macOS, or inside a dedicated `rex` pane so stdout/stderr logs stay inspectable.
+Always make the dashboard reachable across the user's tailnet with zero manual port-forwarding:
+
+1. **Locate the Tailscale CLI:** Check `shutil.which("tailscale")`, falling back to the macOS Tailscale app bundle CLI if it is not on `PATH`.
+2. **Inspect live tailnet status:** Query Tailscale JSON status (5s timeout). Confirm `BackendState == "Running"`, extract `Self.DNSName` (strip trailing `.`), and read `Self.TailscaleIPs[0]` (IPv4 `100.x.y.z`).
+3. **Primary path - Private Tailscale Serve HTTPS (`--tailscale auto|on|off`, default `auto`):**
+   - Start a background private Tailscale Serve HTTPS proxy on `<port>` forwarding to the local server.
+   - Expose `https://<dns_name>:<port>` as `tailscale_url` in startup logs and `GET /api/status`, and render a subtle clickable Tailscale link in the dashboard header.
+   - Register `atexit` and `SIGTERM`/`SIGINT` cleanup to turn off that Tailscale Serve HTTPS rule when the server exits so stale rules do not linger.
+4. **Fallback and push-worker path - Direct Tailnet HTTP:**
+   - Bind `ThreadingHTTPServer` to `0.0.0.0:<port>` (configurable via `PORT` env var or `--port`) so `http://<dns_name>:<port>` and `http://<tailscale_ip>:<port>` work immediately even if Tailscale HTTPS Certificates are not enabled, and so remote workers can POST heartbeats to `/api/worker/<id>` without TLS trust friction.
+   - If Tailscale Serve is unavailable, log the exact reason clearly (for example reminding the user to enable HTTPS Certificates in Tailscale DNS settings) and print the direct `http://<dns_name>:<port>` fallback URL.
+   - If a Linux host runs `ufw` or `firewalld` and direct port access is blocked, either rely on Tailscale Serve (which proxies locally without opening a firewall port) or allow the port on the `tailscale0` interface only.
+5. **Process supervision:** Run under `systemd --user` on Linux, `launchd` on macOS, or inside a dedicated `rex` pane so stdout/stderr logs and startup Tailscale URLs stay inspectable.

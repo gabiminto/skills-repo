@@ -1,11 +1,11 @@
 ---
 name: project-dashboard
-description: Build lightweight, self-hosted live operational dashboards for running projects, background jobs, distributed workers, training runs, builds, pipelines, or local services. Pairs a zero-dependency Python stdlib server (hybrid pull/push telemetry, command queue, rolling throughput, Tailscale/LAN serving) with a single-file frontend-craft Operate Mode UI (solid matte surfaces, bundled fonts, dual spatial + quantitative progress visuals, smooth 1s client extrapolation, and mobile-first ergonomics). Use whenever the user asks to build a project dashboard, job monitor, worker status page, live progress tracker, or local control panel for a running task.
+description: Build lightweight, self-hosted live operational dashboards for running projects, background jobs, distributed workers, training runs, builds, pipelines, or local services. Pairs a zero-dependency Python stdlib server (hybrid pull/push telemetry, command queue, rolling throughput, automatic Tailscale Serve HTTPS and tailnet HTTP serving) with a single-file frontend-craft Operate Mode UI (solid matte surfaces, bundled fonts, dual spatial + quantitative progress visuals, smooth 1s client extrapolation, and mobile-first ergonomics). Use whenever the user asks to build a project dashboard, job monitor, worker status page, live progress tracker, or local control panel for a running task.
 ---
 
 # Project Dashboard
 
-Build calm, zero-dependency, self-hosted operational dashboards for long-running projects, background jobs, multi-machine workers, builds, and pipelines. Pair a single-file Python `ThreadingHTTPServer` backend with a single-file `index.html` frontend styled in `frontend-craft` Operate Mode so the dashboard runs anywhere with zero build step and stays fast on desktop and mobile over LAN or Tailscale.
+Build calm, zero-dependency, self-hosted operational dashboards for long-running projects, background jobs, multi-machine workers, builds, and pipelines. Pair a single-file Python `ThreadingHTTPServer` backend with a single-file `index.html` frontend styled in `frontend-craft` Operate Mode so the dashboard runs anywhere with zero build step and stays fast and reachable on desktop and mobile over Tailscale.
 
 ## Companion Skills
 
@@ -14,7 +14,7 @@ Build calm, zero-dependency, self-hosted operational dashboards for long-running
 ## When to Use
 
 - Monitoring a long-running local or distributed job (batch processing, world generation, ML training, video encoding, scraping, indexing, or sync pipelines)
-- Controlling workers across multiple machines (including firewalled or Windows/macOS/Linux peers) from a phone or browser over LAN or Tailscale
+- Controlling workers across multiple machines (including firewalled or Windows/macOS/Linux peers) from a phone or browser over Tailscale or LAN
 - Adding a live status, progress, throughput, ETA, and control panel to an active coding or infrastructure project without introducing a Node build chain or database
 
 ## Architecture Default
@@ -23,7 +23,7 @@ Keep the entire dashboard self-contained in one folder with zero third-party pac
 
 ```text
 dashboard/
-├── server.py          # Stdlib ThreadingHTTPServer + telemetry aggregation + control API
+├── server.py          # Stdlib ThreadingHTTPServer + telemetry aggregation + Tailscale exposure
 ├── index.html         # Single-file UI (inline CSS + vanilla JS, no build step)
 └── fonts/             # Bundled SIL OFL fonts served from /fonts/
     ├── FunnelDisplay.ttf
@@ -34,7 +34,7 @@ dashboard/
 
 Copy the four font files from the global skills hub `fonts/` directory (or user font directory) so the dashboard renders identically offline on phones and other machines.
 
-## Step 1: Design the Telemetry and Control Contract
+## Step 1: Design the Telemetry, Controls, and Tailscale Access
 
 Define the data model before writing code so the server stays stateless or backed by lightweight JSON/filesystem reads. Read `references/server-and-telemetry.md` for full patterns.
 
@@ -47,7 +47,13 @@ Define the data model before writing code so the server stays stateless or backe
    - For parallel workers, calculate combined ETA as `max(worker_etas)` rather than summing or averaging them, because total wall-clock completion is gated by the slowest active branch.
 3. **Add safe, idempotent controls:**
    - Provide clear `POST /api/control` actions (`start`, `stop`, `pause`, `resume`, or one-shot overrides like `skip_idle` with a short grace window so a stale signal does not immediately re-trigger).
-   - Bind to `0.0.0.0:PORT` by default so the dashboard is reachable over Tailscale or LAN without extra proxying, and keep write endpoints limited to explicit allowlisted actions.
+   - Keep write endpoints limited to explicit allowlisted actions.
+4. **Ensure automatic Tailscale access:**
+   - Never leave a dashboard localhost-only by accident. Always make it reachable across the user's tailnet out of the box.
+   - Detect the Tailscale CLI (on `PATH` or inside the macOS Tailscale app bundle), inspect its JSON status to confirm the tailnet is running, and read the node MagicDNS hostname and Tailscale IP.
+   - **Primary path (Private Tailscale Serve HTTPS):** Support a `--tailscale auto|on|off` flag (default `auto`). When active, publish a private tailnet HTTPS proxy to the local dashboard port via Tailscale Serve and register `atexit`/`SIGTERM` cleanup to turn that Serve rule off cleanly on shutdown.
+   - **Fallback and push-worker path (Direct Tailnet HTTP):** Bind `ThreadingHTTPServer` to `0.0.0.0:PORT` so direct `http://<magicdns-or-tailscale-ip>:<port>` works immediately if Tailscale HTTPS Certificates are not enabled or when remote workers post heartbeats to `/api/worker/<id>`.
+   - Print both the local URL and the exact Tailscale URL at startup, include `tailscale_url` in `GET /api/status`, and display a quiet clickable Tailscale link in the dashboard header when active.
 
 ## Step 2: Build the Frontend in `frontend-craft` Operate Mode
 
@@ -73,11 +79,12 @@ Read `references/ui-and-visuals.md` for exact color tokens, layout patterns, and
 Run concrete checks before finishing:
 
 1. **Syntax check the backend:** Run `python3 -m py_compile server.py`.
-2. **Smoke-test the HTTP server:** Start `server.py` on an ephemeral or target port, verify `GET /`, `GET /api/status`, `GET /api/rate`, and `GET /fonts/FunnelDisplay.ttf` return HTTP `200`, and verify a mock `POST /api/worker/<id>` or `POST /api/control` updates state cleanly.
+2. **Smoke-test the HTTP server and Tailscale access:** Start `server.py` on an ephemeral or target port, verify `GET /`, `GET /api/status`, `GET /api/rate`, and `GET /fonts/FunnelDisplay.ttf` return HTTP `200`, verify a mock `POST /api/worker/<id>` or `POST /api/control` updates state cleanly, and confirm the printed Tailscale URL is actually reachable over the tailnet.
 3. **Check desktop and mobile viewports:** Verify zero console errors, zero horizontal overflow at `390px` width, crisp `tabular-nums` alignment during `1s` ticks, inactive bars turning muted gray, and zero layout shift on poll refresh.
 
 ## Gotchas
 
+- **Localhost-only trap:** Binding only to `127.0.0.1` without an active Tailscale Serve proxy makes the dashboard unreachable from your phone or other tailnet machines. Always bind `0.0.0.0:PORT` and wire up automatic Tailscale Serve HTTPS with a clear direct tailnet HTTP fallback URL.
 - **Polling too fast:** Polling heavy endpoints every `1s` drains battery and stalls single-threaded workers. Always separate `10s` server sync from `1s` client-side visual ticking.
 - **Misleading average ETAs:** Averaging or adding worker ETAs hides bottlenecks when one worker is slower or paused. Always report the bottleneck (`max` of active worker ETAs) and clarify when a worker is paused or offline.
 - **Colored bars on paused jobs:** Leaving an amber or blue fill on a stopped/paused progress bar tricks the eye into thinking work is still running. Turn the bar fill to `#4B525E` whenever a worker or job is idle, paused, or offline.
